@@ -30,9 +30,13 @@
   import { onMount, tick } from 'svelte';
   import {
     BookOpen,
+    BookMarked,
+    Link2,
+    Image as ImageIcon,
+    Table2,
     PanelLeft,
     FolderOpen,
-    FilePlus2,
+    Pencil, History, ArrowLeft, ChevronRight,
     FileText,
     Search,
     Sun,
@@ -61,6 +65,10 @@
   import { notebookApi, NoteAutosave, noteForPath, absolute, relativePath, normalizePath, type NotebookLibrary, type OperationOutcome, type LibraryItem } from './lib/notebook';
   import { liveEditors, documentStates, captureInsertion } from './lib/document-state';
   import Preview from './Preview.svelte';
+  import DirectoryMenu from './DirectoryMenu.svelte';
+  import DirectorySearch from './DirectorySearch.svelte';
+  import QuickCreate from './QuickCreate.svelte';
+  import { fileCrumbs, fileFolders } from './lib/directory';
   import Tree from './Tree.svelte';
   import Outline from './Outline.svelte';
   import ActionDialog from './ActionDialog.svelte';
@@ -104,6 +112,7 @@
     workspace: string;
     paths: string[];
     activePath: string;
+    editorOnlyPaths: string[];
   };
   const defaults: Settings = {
     theme: 'system',
@@ -114,6 +123,7 @@
     workspace: '',
     paths: [],
     activePath: '',
+    editorOnlyPaths: [],
   };
   function settings(): Settings {
     try {
@@ -127,6 +137,7 @@
         recent: Array.isArray(value.recent)
           ? value.recent.filter((p: unknown) => typeof p === 'string').slice(0, 12)
           : [],
+        editorOnlyPaths: Array.isArray(value.editorOnlyPaths) ? value.editorOnlyPaths.filter((p:unknown)=>typeof p==='string') : [],
         paths: Array.isArray(value.paths)
           ? value.paths.filter((p: unknown) => typeof p === 'string')
           : [],
@@ -139,6 +150,7 @@
   let notebookMode = localStorage.getItem('inkdown.mode') === 'notebooks';
   let library: NotebookLibrary | null = null;
   let notebookPanel: NotebookPanel;
+  let notebookPreviewVersion = 0;
   let savingNotes: Record<string, string> = {};
   let notebookMutation = false;
   let notebookInterfaceBusy = false;
@@ -175,8 +187,17 @@
     }
     notebookMutation = true; autosave.paused = true;
   }
-  function releaseNotebookOperation() { notebookMutation = false; autosave.paused = !!library?.pending.length; if (!library?.pending.length && active?.edit) void tick().then(() => liveEditors.get(activeId)?.focus()); }
-  async function afterNotebookOperation(result: OperationOutcome, action: string, removed: string[]) {
+  function releaseNotebookOperation(focusEditor: boolean) {
+    notebookMutation = false;
+    autosave.paused = !!library?.pending.length;
+    if (focusEditor && !library?.pending.length && active?.edit) {
+      void tick().then(() => {
+        if (!document.activeElement?.closest('.sidebar input, .sidebar select'))
+          liveEditors.get(activeId)?.focus();
+      });
+    }
+  }
+  async function afterNotebookOperation(result: OperationOutcome) {
     if (!library) return;
     for (const mapping of result.mappings) {
       const oldPath = absolute(library.root,mapping.oldPath), newPath = absolute(library.root,mapping.newPath);
@@ -193,20 +214,29 @@
       const tab = tabs.find(t => pathKey(t.path) === pathKey(document.path));
       if (tab) { const content = changeDocument(tab.id,tab.content,{from:0,to:tab.content.length,insert:document.content}); patch(tab.id,{...document,content,saved:document.content,external:false,pending:false,previewSource:content}); await backups.clear(tab.id); }
     }
-    if ((action === 'trash' || action === 'recover') && result.complete) {
-      const ids = tabs.filter(t => removed.some(p => { const prefix = pathKey(absolute(library!.root,p)); return pathKey(t.path) === prefix || pathKey(t.path).startsWith(prefix+'/'); })).map(t => t.id);
+    if (result.removed.length && result.complete) {
+      const ids = tabs.filter(t => result.removed.some(p => { const prefix = pathKey(absolute(library!.root,p)); return pathKey(t.path) === prefix || pathKey(t.path).startsWith(prefix+'/'); })).map(t => t.id);
       for (const id of ids) { autosave.cancel(id); await backups.clear(id); documentStates.delete(id); }
       tabs = tabs.filter(t => !ids.includes(t.id)); if (ids.includes(activeId)) activeId = tabs[0]?.id || '';
     }
     clearImageCache(); searchRevision++;
+    // Replace the old preview before re-enabling clicks after a path rewrite.
+    if (result.documents.some(d => pathKey(d.path) === pathKey(active?.path || ''))) {
+      notebookPreviewVersion++;
+      await tick();
+    }
     if (result.errors.length) fail(result.errors.join('；'));
   }
   async function openNote(path: string, edit = false) { await openPath(path); if (edit) patch(activeId,{edit:true}); }
   function insertNoteLink(item: LibraryItem) {
-    if (!active?.path || !library) return;
+    if (!active?.path || !library || !noteForPath(library, active.path)) return;
+    flushDocuments();
     const text = `[${item.name.replace(/([\[\]\\])/g,'\\$1')}](<${relativePath(active.path,absolute(library.root,item.path)).split('/').map(encodeURIComponent).join('/')}>)`;
     const range = liveEditors.get(active.id)?.state.selection.main;
-    const content = changeDocument(active.id,active.content,{from:range?.from ?? active.content.length,to:range?.to ?? active.content.length,insert:text}); patch(active.id,{content,pending:false,edit:true});
+    const id = active.id;
+    const content = changeDocument(id,active.content,{from:range?.from ?? active.content.length,to:range?.to ?? active.content.length,insert:text});
+    patch(id,{content,pending:false,edit:true});
+    void tick().then(() => { if (activeId === id) liveEditors.get(id)?.focus(); });
   }
   let preferencesOpen = false;
   let reading = readingPreferences(),
@@ -222,6 +252,7 @@
   let treeRoot = '';
   $: if (workspace !== treeRoot) {
     treeRoot = workspace;
+    fileTarget=workspace; creating=null; fileQuery='';
     expanded = {};
     limits = {};
     try {
@@ -338,22 +369,27 @@
       renamePreview = { ...state, plan, result:undefined, loading:false };
     } catch(e) { renamePreview = { ...state, loading:false }; fail(e); }
   }
-  async function treeAction(action: string, entry: Entry) {
+  function treeAction(action: string, entry: Entry) {
+    if (busy) return;
+    if (action === 'new' || action === 'folder') {
+      startFile(entry.path, action === 'folder' ? 'folder' : 'file');
+      return;
+    }
+    void run(() => manageFile(action, entry));
+  }
+  async function manageFile(action: string, entry: Entry) {
     if (action === 'reveal') {
       await api.reveal(entry.path);
       return;
     }
     if (action === 'rename') {
-      const data = await inputForm('重命名文档', [{ key: 'name', label: '文件名', value: entry.name }], '下一步可预览并选择更新工作区中的文档引用。');
+      const data = await inputForm(
+        '重命名文档',
+        [{ key: 'name', label: '文件名', value: entry.name }],
+        '下一步可预览并选择更新工作区中的文档引用。',
+      );
       if (!data) return;
       await renameWorkflow(entry.path, data.name);
-    } else {
-      const data = await inputForm(action === 'folder' ? '新建文件夹' : '新建文档', [
-        { key: 'name', label: '名称', value: action === 'folder' ? '新建文件夹' : '未命名.md' },
-      ]);
-      if (!data) return;
-      const path = await api.create(entry.path, data.name, action === 'folder');
-      if (action !== 'folder') await openPath(path);
     }
     void changes.enqueue([], true);
   }
@@ -411,7 +447,15 @@
       }
       flushDocuments();
       const current = tabs.find(t => t.id === id);
-      if (current) { const content = changeDocument(id,current.content,{...insertion.point,insert:'![图片](<' + reference.split('/').map(encodeURIComponent).join('/') + '>)'}); patch(id,{content,pending:false}); }
+      if (current) {
+        const content = changeDocument(id,current.content,{
+          ...insertion.point,
+          insert:'![图片](<' + reference.split('/').map(encodeURIComponent).join('/') + '>)'
+        });
+        patch(id,{content,pending:false});
+        if (id === activeId && !document.activeElement?.closest('.sidebar, [role="dialog"]'))
+          liveEditors.get(id)?.focus();
+      }
       } finally { insertion.release(); }
     }
   }
@@ -438,7 +482,142 @@
     workspace = '';
   let entries: Entry[] = [],
     headings: Heading[] = [],
-    sideMode: 'files' | 'outline' | 'search' = 'files';
+    sideMode: 'files' | 'outline' | 'recent' = 'files';
+  let fileQuery = '',
+    fileComposing = false,
+    fileTarget = '';
+  let creating: { parent: string; kind: string; name: string; error: string } | null = null;
+  const compactWindow = matchMedia('(max-width:920px)');
+  let narrow = compactWindow.matches,
+    drawer = false;
+  let notebookSidebar = localStorage.getItem('inkdown.notebooks.sidebar') !== 'hidden';
+  $: localStorage.setItem('inkdown.notebooks.sidebar', notebookSidebar ? 'visible' : 'hidden');
+  $: navVisible = narrow ? drawer : notebookMode ? notebookSidebar : sidebar;
+  function showSidebar() {
+    if (narrow) drawer = true;
+    else if (notebookMode) notebookSidebar = true;
+    else sidebar = true;
+  }
+  function dismissSidebar() {
+    if (!library?.pending.length) drawer = false;
+  }
+  function toggleSidebar() {
+    if (notebookInterfaceBusy || library?.pending.length) return;
+    if (narrow) drawer = !drawer;
+    else if (notebookMode) notebookSidebar = !notebookSidebar;
+    else sidebar = !sidebar;
+  }
+  function showFiles() {
+    if (library?.pending.length) return;
+    notebookMode = false;
+    sideMode = 'files';
+    fileQuery = '';
+    showSidebar();
+  }
+  function searchSidebar() {
+    showSidebar();
+    if (notebookMode) notebookPanel?.focusSearch();
+    else {
+      sideMode = 'files';
+      void tick().then(() => {
+        const input = document.getElementById('workspace-query') as HTMLInputElement;
+        input?.focus();
+        input?.select();
+      });
+    }
+  }
+  function chooseMode(mode: 'read' | 'edit' | 'split') {
+    if (!active) return;
+    flushDocuments();
+    patch(active.id, {
+      edit: mode !== 'read',
+      editorOnly: mode === 'read' ? active.editorOnly : mode === 'edit',
+    });
+    const tab = tabs.find((t) => t.id === activeId);
+    if (tab) rememberPosition(tab);
+    if (mode !== 'read') void tick().then(() => liveEditors.get(activeId)?.focus());
+  }
+  function expandFiles(paths: string[]) {
+    opened = [...new Set([...opened, ...paths.slice(1)])];
+    saveTree();
+  }
+  function locateFile(path: string) {
+    showFiles();
+    fileTarget = path;
+    expandFiles(fileFolders(workspace, path, true));
+    void tick().then(() =>
+      document.querySelector('.sidebar .target')?.scrollIntoView({ block: 'nearest' }),
+    );
+  }
+  function newDocument() {
+    if (notebookMode) notebookPanel?.newNote();
+    else if (workspace) startFile(fileTarget || workspace, 'file');
+    else {
+      newTab();
+      dismissSidebar();
+    }
+  }
+  function startFile(parent: string, kind: string) {
+    if (busy) return;
+    showFiles();
+    fileTarget = parent;
+    expandFiles(fileFolders(workspace, parent, true));
+    creating = { parent, kind, name: '', error: '' };
+    void tick().then(() => document.getElementById('notebook-quick-name')?.focus());
+  }
+  function createFile() {
+    if (!creating || busy) return;
+    const request = creating;
+    void run(async () => {
+      const folder = request.kind === 'folder';
+      const name = request.name.trim() || (folder ? '新建文件夹' : '未命名');
+      try {
+        const path = await api.create(
+          request.parent,
+          folder || isMarkdown(name) ? name : name + '.md',
+          folder,
+        );
+        creating = null;
+        await refreshTree();
+        if (folder) locateFile(path);
+        else {
+          await openPath(path);
+          chooseMode('edit');
+          dismissSidebar();
+        }
+      } catch (e) {
+        if (creating === request) {
+          creating = { ...request, error: String(e) };
+          void tick().then(() => document.getElementById('notebook-quick-name')?.focus());
+        } else throw e;
+      }
+    });
+  }
+  function openFromTree(path: string, id?: string) {
+    creating = null;
+    void run(async () => {
+      if (id) selectTab(id);
+      else await openPath(path);
+      sideMode = 'files';
+      fileQuery = '';
+      dismissSidebar();
+    });
+  }
+  $: activeNote = noteForPath(library, currentPath);
+  $: noteFolder = activeNote && library?.items.find((i) => i.id === activeNote.parent);
+  $: noteBook =
+    noteFolder?.kind === 'chapter' && library?.items.find((i) => i.id === noteFolder.parent);
+  $: noteParents = noteFolder ? (noteBook ? [noteBook, noteFolder] : [noteFolder]) : [];
+  $: currentPath = active?.path || '';
+  $: fileParents = fileCrumbs(workspace, currentPath);
+  $: if (workspace && fileParents.length) {
+    fileTarget = fileParents[fileParents.length - 1].path;
+    if (ready && fileParents.length > 1) expandFiles(fileParents.map((p) => p.path));
+  }
+  $: if (library?.pending.length && ready) {
+    notebookMode = true;
+    showSidebar();
+  }
   let busy = false,
     toast = '',
     error = '',
@@ -477,11 +656,19 @@
   let navigationTick = 0, historyActive = '', navigating = false;
   $: navState = { back: navigationTick >= 0 && navigation.canBack, forward: navigationTick >= 0 && navigation.canForward, closed: navigationTick >= 0 && navigation.closed.length };
   const visitOf = (tab: Tab): Visit => ({ id: tab.id, path: tab.path, name: tab.name, position: positionOf(tab) });
+  $: if(activeId) void tick().then(()=>document.querySelector('.tab.active')?.scrollIntoView({block:'nearest',inline:'nearest'}));
   $: if (active && active.id !== historyActive && !navigating) {
     historyActive = active.id;
     navigation.visit(visitOf(active)); navigationTick++;
   }
-  function selectTab(id: string) { flushDocuments(); selection = undefined; if (active) navigation.update(visitOf(active)); activeId = id; }
+  function selectTab(id: string) {
+    flushDocuments();
+    selection = undefined;
+    if (active) navigation.update(visitOf(active));
+    activeId = id;
+    const path = tabs.find((t) => t.id === id)?.path;
+    if (path) remember(path);
+  }
   async function navigate(direction: number) {
     flushDocuments();
     selection = undefined;
@@ -508,6 +695,13 @@
   }
   function navigateHeading(id: string) {
     if (!active) return;
+    dismissSidebar();
+    if(active.edit&&active.editorOnly){
+      const line=headings.find(h=>h.id===id)?.line||0;
+      const from=active.content.split('\n').slice(0,line).reduce((n,v)=>n+v.length+1,0);
+      selection={from,to:from,nonce:Date.now()};
+      return;
+    }
     navigation.update(visitOf(active)); navigation.visit(visitOf(active)); preview?.jump(id);
     const heading = headings.find((h) => h.id === id);
     rememberPosition(active, { line: heading?.line || 0, atStart: false, atEnd: false });
@@ -650,7 +844,8 @@
     try {
       localStorage.setItem(
         'inkdown.settings',
-        JSON.stringify({ theme, sidebar, ratio, zoom, recent, workspace, paths, activePath }),
+        JSON.stringify({ theme, sidebar, ratio, zoom, recent, workspace, paths, activePath,
+          editorOnlyPaths:tabs.filter(t=>t.path&&t.editorOnly).map(t=>pathKey(t.path)) }),
       );
     } catch {
       /* Storage can be disabled by the host. */
@@ -772,16 +967,18 @@
   async function openPath(path: string) {
     flushDocuments();
     const normalized = pathKey(normalizePath(path));
-    if (library?.trash.some(t => t.items.some(i => pathKey(absolute(library!.root,i.path)) === normalized))) throw new Error('这篇笔记在回收站中，请先从笔记库回收站恢复');
+    if (library && !noteForPath(library, normalized) && library.trash.some(t => t.items.some(i => pathKey(absolute(library!.root,i.path)) === normalized))) throw new Error('这篇笔记在回收站中，请先从笔记库回收站恢复');
     selection = undefined;
     const opened = tabs.find((t) => t.path && pathKey(t.path) === pathKey(path));
     if (opened) {
+      remember(opened.path);
       activeId = opened.id;
       return;
     }
     const document = await api.read(path);
     const existing = tabs.find((t) => pathKey(t.path) === pathKey(document.path));
     if (existing) {
+      remember(existing.path);
       activeId = existing.id;
       return;
     }
@@ -796,6 +993,7 @@
         scroll: 0,
         position: backups.positions.get(pathKey(document.path)),
         edit: backups.positions.get(pathKey(document.path))?.edit ?? false,
+        editorOnly: initial.editorOnlyPaths.includes(pathKey(document.path)),
         external: false,
         revision: 0,
         livePreview: (document.byteLength || 0) >= 5 * 1024 * 1024 ? false : undefined,
@@ -809,10 +1007,13 @@
   async function openFiles() {
     requireDesktop();
     const selected = await api.chooseFiles();
-    if (selected)
+    if (selected) {
       for (const path of Array.isArray(selected) ? selected : [selected]) await openPath(path);
+      dismissSidebar();
+    }
   }
   async function confirmTab(tab: Tab): Promise<boolean> {
+    await autosave.waitFor(tab.id);
     flushDocuments();
     tab = tabs.find((t) => t.id === tab.id) || tab;
     if (noteForPath(library, tab.path) && !tab.external && dirty(tab) && !library?.pending.length) {
@@ -836,7 +1037,7 @@
     rememberPosition(tab);
     navigation.close(visitOf(tab)); navigationTick++;
     if (desktop) await backups.clear(tab.id);
-    const index = tabs.indexOf(tab);
+    const index = tabs.findIndex((t) => t.id === id);
     tabs = tabs.filter((t) => t.id !== id);
     if (activeId === id) activeId = tabs[Math.min(index, tabs.length - 1)]?.id || '';
     if (!tabs.length) headings = [];
@@ -848,27 +1049,31 @@
   async function switchWorkspace(path: string) {
     const root = await api.workspace(path);
     const listed = await api.list(root);
-    for (const tab of tabs) if (!(await confirmTab(tab))) return;
-    for (const tab of tabs) {
+    const closing = tabs.filter((t) => !noteForPath(library, t.path));
+    for (const tab of closing) if (!(await confirmTab(tab))) return;
+    for (const tab of closing) {
       rememberPosition(tab);
       if (desktop) await backups.clear(tab.id);
     }
     if (desktop) await api.cancelIndex();
     quickOpen = false;
-    navigation.clear(); navigationTick++; historyActive = '';
+    navigation.clear();
+    navigationTick++;
+    historyActive = '';
     workspace = root;
     entries = listed;
-    const closedIds = tabs.map((tab) => tab.id);
-    tabs = [];
+    const closedIds = closing.map((tab) => tab.id);
+    tabs = tabs.filter((t) => !closedIds.includes(t.id));
     await tick();
     const { forgetEditor } = await import('./lib/editor');
     closedIds.forEach(forgetEditor);
     clearRenderCaches();
-    activeId = '';
-    headings = [];
+    if (!tabs.some((t) => t.id === activeId)) {
+      activeId = tabs[0]?.id || '';
+      headings = [];
+    }
     treeVersion++;
-    sideMode = 'files';
-    sidebar = true;
+    showFiles();
   }
   async function openFolder() {
     requireDesktop();
@@ -892,6 +1097,7 @@
       revision: tab.revision + 1,
     });
     autosave.resume(tab.id);
+    savingNotes = { ...savingNotes, [tab.id]: '已保存' };
   }
   async function saveTab(tab: Tab, saveAs = false, overwrite?: { fingerprint: string | null }): Promise<boolean> {
     autosave.cancel(tab.id);
@@ -1100,7 +1306,10 @@
     } finally { navigating = false; historyActive = activeId; navigationTick++; }
   }
   async function openLink(href: string) {
-    if (/^(https?:|mailto:)/i.test(href)) { await api.external(href); return; }
+    if (/^(https?:|mailto:)/i.test(href)) {
+      await api.external(href);
+      return;
+    }
     if (!active?.path) throw new Error('请先保存文档，或从本地打开文档，再访问相对路径链接。');
     navigation.update(visitOf(active));
     const path = localReference(active.path, href);
@@ -1110,13 +1319,25 @@
       await openPath(path);
       const hash = href.split('#')[1];
       if (hash) {
-        await tick(); const name = decodeURIComponent(hash); preview?.anchor(name);
+        const linked = tabs.find((t) => t.id === activeId);
+        if (linked?.edit && linked.editorOnly) patch(activeId, { editorOnly: false });
+        await tick();
+        const name = decodeURIComponent(hash);
+        preview?.anchor(name);
         const target = tabs.find((t) => t.id === activeId)!;
-        const heading = headings.find((h) => h.id === name || h.text.trim().replace(/\s+/g,'-').toLowerCase() === name.toLowerCase());
-        rememberPosition(target, { line:heading?.line || 0, atStart:false, atEnd:false });
+        const heading = headings.find(
+          (h) =>
+            h.id === name || h.text.trim().replace(/\s+/g, '-').toLowerCase() === name.toLowerCase(),
+        );
+        rememberPosition(target, { line: heading?.line || 0, atStart: false, atEnd: false });
       }
-      const target = tabs.find((t) => t.id === activeId); if(target) navigation.visit(visitOf(target));
-    } finally { navigating = false; historyActive = activeId; navigationTick++; }
+      const target = tabs.find((t) => t.id === activeId);
+      if (target) navigation.visit(visitOf(target));
+    } finally {
+      navigating = false;
+      historyActive = activeId;
+      navigationTick++;
+    }
   }
   function toggleEdit() {
     flushDocuments();
@@ -1134,8 +1355,27 @@
     theme = theme === 'system' ? 'light' : theme === 'light' ? 'dark' : 'system';
   }
   function shortcuts(event: KeyboardEvent) {
-    if (quickOpen || recoveryOpen || actionForm || preferencesOpen || comparison || pdfPreview || renamePreview) return;
-    if (active && !active.edit && event.ctrlKey && ['z','y'].includes(event.key.toLowerCase()) && !dialog && !busy) {
+    if (notebookInterfaceBusy || notebookMutation) return;
+    if (
+      quickOpen ||
+      recoveryOpen ||
+      actionForm ||
+      preferencesOpen ||
+      comparison ||
+      pdfPreview ||
+      renamePreview
+    )
+      return;
+    if (event.target instanceof HTMLInputElement && ['z', 'y'].includes(event.key.toLowerCase()))
+      return;
+    if (
+      active &&
+      !active.edit &&
+      event.ctrlKey &&
+      ['z', 'y'].includes(event.key.toLowerCase()) &&
+      !dialog &&
+      !busy
+    ) {
       event.preventDefault();
       const direction = event.key.toLowerCase() === 'y' || event.shiftKey ? 'redo' : 'undo';
       const content = documentHistory(active.id, active.content, direction);
@@ -1143,13 +1383,23 @@
       return;
     }
 
-    if (event.altKey && ['ArrowLeft','ArrowRight'].includes(event.key) && !busy && !dialog) {
-      event.preventDefault(); void run(() => navigate(event.key === 'ArrowLeft' ? -1 : 1)); return;
+    if (event.altKey && ['ArrowLeft', 'ArrowRight'].includes(event.key) && !busy && !dialog) {
+      event.preventDefault();
+      void run(() => navigate(event.key === 'ArrowLeft' ? -1 : 1));
+      return;
     }
     if (event.ctrlKey && event.shiftKey && event.key.toLowerCase() === 't' && !busy && !dialog) {
-      event.preventDefault(); void run(reopenClosed); return;
+      event.preventDefault();
+      void run(reopenClosed);
+      return;
     }
     if (event.key === 'Escape') {
+      if (event.isComposing) return;
+      if (fileQuery && !notebookMode) {
+        fileQuery = '';
+        return;
+      }
+      if (!menu && !dialog) dismissSidebar();
       menu = false;
       if (dialog) answer('cancel');
       return;
@@ -1175,17 +1425,21 @@
     event.preventDefault();
     if (key === 'o') run(event.shiftKey ? openFolder : openFiles);
     if (key === 's' && active) run(() => saveTab(active!, event.shiftKey));
-    if (key === 'n') { if (notebookMode) notebookPanel?.newNote(); else newTab(); }
+    if (key === 'n') {
+      if (notebookMode) newDocument();
+      else {
+        newTab();
+        dismissSidebar();
+      }
+    }
     if (key === 'w' && active) run(() => closeTab(active!.id));
     if (key === 'e') toggleEdit();
     if (key === 'f') {
       if (event.shiftKey) {
-        sidebar = true;
-        sideMode = 'search';
-        tick().then(() => document.getElementById('workspace-query')?.focus());
+        searchSidebar();
       } else find();
     }
-    if (key === 'b') { if (notebookMode) notebookPanel?.toggleTree(); else sidebar = !sidebar; }
+    if (key === 'b') toggleSidebar();
   }
   function resize(event: PointerEvent) {
     const target = event.currentTarget as HTMLElement;
@@ -1205,6 +1459,14 @@
   }
   onMount(() => {
     const cleanup: (() => void)[] = [];
+    const dismissMenu = (event:PointerEvent) => {
+      if (!(event.target as Element).closest('.menu-host')) menu=false;
+    };
+    window.addEventListener('pointerdown',dismissMenu);
+    cleanup.push(()=>window.removeEventListener('pointerdown',dismissMenu));
+    const resizeNav=()=>{narrow=compactWindow.matches;drawer=!!library?.pending.length||!!document.querySelector('.sidebar .feature-overlay,.sidebar .notebook-quick-create')};
+    compactWindow.addEventListener('change',resizeNav);
+    cleanup.push(()=>compactWindow.removeEventListener('change',resizeNav));
     let lastWheel = 0;
     const wheelZoom = (event: WheelEvent) => {
       if (!event.ctrlKey) return;
@@ -1242,9 +1504,7 @@
       ) {
         event.preventDefault();
         event.stopImmediatePropagation();
-        sidebar = true;
-        sideMode = 'search';
-        tick().then(() => document.getElementById('workspace-query')?.focus());
+        searchSidebar();
       }
     };
     window.addEventListener('keydown', workspaceShortcut, true);
@@ -1400,139 +1660,289 @@
 {#if exporting}<div class="pdf-progress" role="status" aria-live="polite">
     正在排版并导出 PDF，请稍候…
   </div>{/if}
-<div class="app-shell" class:notebook-mode={notebookMode} class:sidebar-hidden={!sidebar && !notebookMode} inert={!!dialog || !!comparison || !!pdfPreview || !!renamePreview}>
-  {#if !notebookMode}
+<div
+  class="app-shell"
+  class:sidebar-hidden={!navVisible}
+  class:compact={narrow}
+  inert={!!dialog || !!comparison || !!pdfPreview || !!renamePreview}
+>
+  {#if narrow && drawer}<button
+      class="sidebar-scrim"
+      disabled={notebookInterfaceBusy || !!library?.pending.length}
+      aria-label="收起目录"
+      on:click={dismissSidebar}
+    ></button>{/if}
   <aside class="sidebar" aria-label="侧边栏">
     <div class="brand">
-      <span class="brand-icon"><Feather size={22} strokeWidth={1.6} /></span><strong
+      <span class="brand-icon"><Feather size={19} strokeWidth={1.6} /></span><strong
         >墨页<span>INKDOWN</span></strong
-      ><span class="version">v0.4</span>
-    </div>
-    <div class="side-actions">
-      <button class="notebook-entry" on:click={() => notebookMode = true}><BookOpen size={17}/>笔记本</button>
-      <button class="open-folder" disabled={busy} on:click={() => run(openFolder)}
-        ><FolderOpen size={17} />打开文件夹<kbd>⌃ O</kbd></button
       >
-      <div class="side-quick">
-        <button disabled={busy} on:click={() => run(openFiles)}
-          ><FileText size={15} />打开文件</button
-        ><button disabled={busy} on:click={() => newTab()}><Plus size={16} />新建</button>
+      <button
+        class="nav-icon"
+        aria-label="切换主题"
+        title={theme === 'system' ? '跟随系统' : theme === 'light' ? '浅色' : '深色'}
+        on:click={cycleTheme}
+      >
+        {#if theme === 'system'}<Monitor size={16} />{:else if theme === 'light'}<Sun
+            size={16}
+          />{:else}<Moon size={16} />{/if}
+      </button>
+      {#if narrow}<button
+          class="nav-icon"
+          aria-label="关闭侧边栏"
+          disabled={notebookInterfaceBusy || !!library?.pending.length}
+          on:click={dismissSidebar}><X size={17} /></button
+        >{/if}
+    </div>
+    <div class="side-switch" role="group" aria-label="资料类型">
+      <button
+        class="notebook-entry"
+        class:chosen={notebookMode}
+        aria-pressed={notebookMode}
+        disabled={notebookInterfaceBusy}
+        on:click={() => {
+          notebookMode = true;
+          showSidebar();
+        }}><BookOpen size={16} />笔记本</button
+      >
+      <button
+        class:chosen={!notebookMode}
+        aria-pressed={!notebookMode}
+        disabled={notebookInterfaceBusy || !!library?.pending.length}
+        on:click={showFiles}><Folder size={16} />文件</button
+      >
+    </div>
+    {#if notebookMode}
+      <NotebookPanel
+        bind:this={notebookPanel}
+        bind:library
+        bind:working={notebookInterfaceBusy}
+        {tabs}
+        {ready}
+        {recent}
+        {showSidebar}
+        {dismissSidebar}
+        activePath={currentPath}
+        revision={searchRevision}
+        onopen={openNote}
+        onhit={openSearchHit}
+        onbefore={beforeNotebookOperation}
+        onafter={afterNotebookOperation}
+        onrelease={releaseNotebookOperation}
+        onlink={insertNoteLink}
+        onerror={fail}
+      />
+    {:else}
+      <DirectorySearch
+        id="workspace-query"
+        label="搜索工作区正文"
+        placeholder={workspace ? '搜标题或正文' : '搜已打开的文件名'}
+        createLabel="新建文档"
+        location={fileTarget}
+        disabled={busy}
+        bind:query={fileQuery}
+        bind:composing={fileComposing}
+        onsearch={() => {
+          sideMode = 'files';
+          creating = null;
+        }}
+        oncreate={newDocument}
+      />
+      <div class="directory-heading">
+        {#if sideMode !== 'files' || fileQuery}
+          <button class="return-tree grow" on:click={showFiles}
+            ><ArrowLeft size={15} />返回目录</button
+          >
+          <span>{fileQuery ? '搜索结果' : sideMode === 'recent' ? '最近打开' : '文档大纲'}</span>
+        {:else}
+          <span class="grow truncate" title={workspace}
+            >{workspace ? basename(workspace) : '我的文件'}</span
+          >
+          <button
+            class="nav-icon"
+            title="打开文件 Ctrl+O"
+            aria-label="打开文件"
+            disabled={busy}
+            on:click={() => run(openFiles)}><FileText size={16} /></button
+          >
+          <button
+            class="nav-icon open-folder"
+            title="打开文件夹 Ctrl+Shift+O"
+            aria-label="打开文件夹"
+            disabled={busy}
+            on:click={() => run(openFolder)}><FolderOpen size={16} /></button
+          >
+          {#if workspace}
+            <DirectoryMenu label="文件目录操作">
+              <button on:click={() => startFile(workspace, 'file')}>在根目录新建文档</button>
+              <button on:click={() => startFile(workspace, 'folder')}>新建文件夹</button>
+              <button
+                on:click={() => {
+                  expanded = {};
+                  opened = [];
+                  creating = null;
+                  fileTarget = workspace;
+                  saveTree();
+                }}>全部收起</button
+              >
+              <button disabled={busy} on:click={() => run(() => changes.enqueue([], true, true))}
+                ><RefreshCw size={14} />刷新文件树</button
+              >
+            </DirectoryMenu>
+          {/if}
+        {/if}
       </div>
-    </div>
-    <div class="side-switch" role="group" aria-label="侧边栏内容">
-      <button class:chosen={sideMode === 'files'} on:click={() => (sideMode = 'files')}
-        ><Folder size={14} />文件</button
-      ><button class:chosen={sideMode === 'outline'} on:click={() => (sideMode = 'outline')}
-        ><List size={15} />大纲</button
-      ><button class:chosen={sideMode === 'search'} on:click={() => (sideMode = 'search')}
-        ><Search size={14} />搜索</button
-      >
-    </div>
-    {#if workspace && sideMode === 'files'}<div class="tree-root-actions">
-        <button
-          disabled={busy}
-          on:click={() =>
-            run(() =>
-              treeAction('new', { path: workspace, name: basename(workspace), directory: true }),
-            )}>新建文档</button
-        ><button
-          disabled={busy}
-          on:click={() =>
-            run(() =>
-              treeAction('folder', { path: workspace, name: basename(workspace), directory: true }),
-            )}>新建文件夹</button
-        >
-      </div>{/if}
-    <div class="side-content">
-      {#if sideMode === 'files'}
-        <div class="section-label">
-          <span>{workspace ? basename(workspace) : '工作空间'}</span>{#if workspace}<button
-              title="刷新文件树"
-              aria-label="刷新文件树"
-              disabled={busy}
-              on:click={() =>
-                run(async () => {
-                  await changes.enqueue([], true, true);
-                })}><RefreshCw size={13} /></button
-            >{/if}
-        </div>
-        {#if workspace}<Tree
-            {entries}
-            bind:expanded
-            bind:opened
-            bind:limits
-            directory={workspace}
-            onstate={saveTree}
-            onaction={(action, entry) => run(() => treeAction(action, entry))}
-            activePath={active?.path || ''}
-            onopen={(path) => run(() => openPath(path))}
-            onerror={fail}
-          />{#if !entries.length}<p class="side-hint">此文件夹中还没有 Markdown 文档。</p>{/if}
-        {:else}<div class="workspace-empty">
-            <FolderOpen size={28} strokeWidth={1.2} />
-            <p>把文档放在一起</p>
-            <span>打开一个文件夹，<br />让想法井然有序。</span>
-          </div>{/if}
-        {#if tabs.some((t) => !t.path)}<div class="section-label">当前文档</div>
-          {#each tabs.filter((t) => !t.path) as tab}<button
-              class="tree-row"
-              class:selected={activeId === tab.id}
-              on:click={() => (activeId = tab.id)}
-              ><FileText size={15} /><span class="truncate">{tab.name}</span></button
-            >{/each}{/if}
-        {#if recent.length}<div class="section-label recent-label">
-            <span>最近打开</span><Clock3 size={13} />
-          </div>
+      <div class="side-content">
+        {#if fileQuery}
+          <WorkspaceSearch
+            revision={searchRevision}
+            beforeSearch={() => editor?.flush()}
+            {workspace}
+            {tabs}
+            query={fileQuery}
+            composing={fileComposing}
+            onpath={openFromTree}
+            onopen={(hit) =>
+              run(async () => {
+                await openSearchHit(hit);
+                dismissSidebar();
+              })}
+          />
+        {:else if sideMode === 'outline'}
+          <Outline {headings} line={active?.position?.line || 0} onjump={navigateHeading} />
+        {:else if sideMode === 'recent'}
           {#each recent as path}<button
-              class="tree-row recent-row"
+              class="note-result"
               title={path}
               disabled={busy}
-              on:click={() => run(() => openPath(path))}
-              ><FileText size={14} /><span class="truncate">{basename(path)}</span></button
-            >{/each}{/if}
-      {:else if sideMode === 'search'}<WorkspaceSearch revision={searchRevision} beforeSearch={() => editor?.flush()}
-          {workspace}
-          {tabs}
-          onopen={(hit) => run(() => openSearchHit(hit))}
-        />
-      {:else}<Outline
-          {headings}
-          line={active?.position?.line || 0}
-          onjump={navigateHeading}
-        />{/if}
-    </div>
-    <div class="side-footer">
-      <span><span class="status-dot"></span>本地存储 · 离线可用</span><button
-        aria-label="切换主题"
-        title={`主题：${theme === 'system' ? '跟随系统' : theme === 'light' ? '浅色' : '深色'}`}
-        on:click={cycleTheme}
-        >{#if theme === 'system'}<Monitor size={16} />{:else if theme === 'light'}<Sun
-            size={16}
-          />{:else}<Moon size={16} />{/if}</button
-      >
-    </div>
+              on:click={() => openFromTree(path)}
+              ><strong>{basename(path)}</strong><small>{path}</small></button
+            >
+          {:else}<p class="side-hint">还没有打开过文档。</p>{/each}
+        {:else}
+          {#if workspace}
+            {#if creating?.parent === workspace}<QuickCreate
+                kind={creating.kind}
+                location={basename(workspace)}
+                bind:name={creating.name}
+                {busy}
+                error={creating.error}
+                oncreate={createFile}
+                oncancel={() => (creating = null)}
+              />{/if}
+            <Tree
+              {entries}
+              bind:expanded
+              bind:opened
+              bind:limits
+              directory={workspace}
+              {busy}
+              bind:creating
+              oncreate={createFile}
+              target={fileTarget}
+              onselect={(path) => {
+                fileTarget = path;
+                creating = null;
+              }}
+              onstate={saveTree}
+              onaction={treeAction}
+              activePath={currentPath}
+              onopen={openFromTree}
+              onerror={fail}
+            />
+            {#if !entries.length}<p class="side-hint">此文件夹中还没有 Markdown 文档。</p>{/if}
+          {:else}
+            <div class="workspace-empty">
+              <FolderOpen size={26} strokeWidth={1.4} />
+              <p>打开文件夹，浏览本地 Markdown 文档。</p>
+              <button class="secondary" disabled={busy} on:click={() => run(openFolder)}
+                >选择文件夹</button
+              >
+            </div>
+          {/if}
+          {#each tabs.filter((t) => !t.path || !workspace || !fileFolders(workspace, t.path).length) as tab}
+            <button
+              class="tree-row"
+              class:selected={activeId === tab.id}
+              title={tab.path || tab.name}
+              on:click={() => {
+                selectTab(tab.id);
+                dismissSidebar();
+              }}
+            >
+              <FileText size={15} /><span class="truncate">{tab.name}</span>
+            </button>
+          {/each}
+        {/if}
+      </div>
+      <div class="side-footer">
+        <button
+          on:click={() => {
+            fileQuery = '';
+            sideMode = sideMode === 'recent' ? 'files' : 'recent';
+          }}><History size={15} />最近打开</button
+        >
+        <button
+          on:click={() => {
+            fileQuery = '';
+            sideMode = sideMode === 'outline' ? 'files' : 'outline';
+          }}><List size={15} />大纲</button
+        >
+      </div>
+    {/if}
   </aside>
-  {:else}
-    <NotebookPanel bind:this={notebookPanel} bind:library bind:working={notebookInterfaceBusy} {tabs} activePath={active?.path || ''} revision={searchRevision}
-      onopen={openNote} onhit={openSearchHit} onbefore={beforeNotebookOperation} onafter={afterNotebookOperation}
-      onrelease={releaseNotebookOperation} onlink={insertNoteLink} onfiles={() => notebookMode = false} onerror={fail}/>
-  {/if}
-  <main class="main-panel" inert={notebookInterfaceBusy || notebookMutation || !!library?.pending.length}>
+  <main
+    class="main-panel"
+    inert={notebookInterfaceBusy ||
+      notebookMutation ||
+      !!library?.pending.length ||
+      (narrow && drawer)}
+  >
     <header class="toolbar">
       <div class="toolbar-left">
-        <button class="icon-button" title={notebookMode ? '文件' : '笔记本'} aria-label={notebookMode ? '切换到文件' : '切换到笔记本'} on:click={() => notebookMode = !notebookMode}><BookOpen size={17}/></button>
         <button
           class="icon-button"
           title="侧边栏 Ctrl+B"
           aria-label="切换侧边栏"
-          on:click={() => notebookMode ? notebookPanel?.toggleTree() : (sidebar = !sidebar)}><PanelLeft size={18} /></button
-        ><button class="icon-button" aria-label="后退" title="后退 Alt+←" disabled={!navState.back || busy} on:click={() => run(() => navigate(-1))}>←</button
-        ><button class="icon-button" aria-label="前进" title="前进 Alt+→" disabled={!navState.forward || busy} on:click={() => run(() => navigate(1))}>→</button
-        ><span class="toolbar-divider"></span><span class="breadcrumb"
-          ><span>{workspace ? basename(workspace) : '我的文档'}</span><span class="crumb-slash"
-            >/</span
-          ><strong>{active?.name || '工作空间'}</strong></span
+          aria-expanded={navVisible}
+          on:click={toggleSidebar}><PanelLeft size={18} /></button
         >
+        <button
+          class="icon-button history-key"
+          aria-label="后退"
+          title="后退 Alt+←"
+          disabled={!navState.back || busy}
+          on:click={() => run(() => navigate(-1))}>←</button
+        >
+        <button
+          class="icon-button history-key"
+          aria-label="前进"
+          title="前进 Alt+→"
+          disabled={!navState.forward || busy}
+          on:click={() => run(() => navigate(1))}>→</button
+        >
+        <nav class="breadcrumb" aria-label="当前位置" title={currentPath}>
+          {#if activeNote}
+            {#each noteParents as parent}
+              <button
+                class="truncate"
+                on:click={async () => {
+                  notebookMode = true;
+                  await tick();
+                  notebookPanel?.locate(parent.id);
+                }}>{parent.name}</button
+              ><ChevronRight size={13} />
+            {/each}
+          {:else}
+            {#each fileParents as parent}
+              <button class="truncate" on:click={() => locateFile(parent.path)}
+                >{parent.name}</button
+              ><ChevronRight size={13} />
+            {/each}
+          {/if}
+          <strong>{activeNote?.name || active?.name || '工作空间'}</strong>
+          {#if active && dirty(active)}<span class="dirty-dot" aria-label="未保存"></span>{/if}
+        </nav>
       </div>
       <div class="toolbar-right">
         <button
@@ -1542,27 +1952,6 @@
           disabled={busy}
           on:click={showQuick}><FolderOpen size={17} /></button
         >
-        <div class="zoom-controls" role="group" aria-label="文档缩放">
-          <button
-            aria-label="缩小文档"
-            title="缩小 Ctrl+-"
-            disabled={busy || zoom <= MIN_ZOOM}
-            on:click={() => (zoom = normalizeZoom(zoom - 10))}><Minus size={14} /></button
-          >
-          <button
-            class="zoom-reset"
-            aria-label={`当前缩放 ${zoom}%，点击恢复 100%`}
-            title="恢复 100% Ctrl+0"
-            disabled={busy}
-            on:click={() => (zoom = 100)}>{zoom}%</button
-          >
-          <button
-            aria-label="放大文档"
-            title="放大 Ctrl++"
-            disabled={busy || zoom >= MAX_ZOOM}
-            on:click={() => (zoom = normalizeZoom(zoom + 10))}><Plus size={14} /></button
-          >
-        </div>
         <button
           class="icon-button"
           title="查找 Ctrl+F"
@@ -1576,23 +1965,24 @@
           disabled={!active || busy}
           on:click={() => run(() => saveTab(active!))}><Save size={17} /></button
         >
-        {#if active?.edit}<div class="insert-actions">
-            <button disabled={busy} on:click={() => run(() => insertContent('link'))}>链接</button
-            ><button disabled={busy} on:click={() => run(() => insertContent('table'))}>表格</button
-            ><button disabled={busy} on:click={() => run(() => insertContent('image'))}>图片</button
-            >
-          </div>{/if}
-        <div class="mode-toggle">
+        <div class="mode-toggle" role="group" aria-label="显示模式">
           <button
             class:chosen={!active?.edit}
+            aria-pressed={!active?.edit}
             disabled={!active}
-            on:click={() => { flushDocuments(); if (active) patch(active.id, { edit: false }); }}
-            ><BookOpen size={15} /><span>阅读</span></button
-          ><button
-            class:chosen={active?.edit}
+            on:click={() => chooseMode('read')}><BookOpen size={15} />阅读</button
+          >
+          <button
+            class:chosen={active?.edit && active.editorOnly}
+            aria-pressed={!!active?.edit && !!active.editorOnly}
             disabled={!active}
-            on:click={() => active && patch(active.id, { edit: true })}
-            ><Columns2 size={15} /><span>编辑</span></button
+            on:click={() => chooseMode('edit')}><Pencil size={15} />编辑</button
+          >
+          <button
+            class:chosen={active?.edit && !active.editorOnly}
+            aria-pressed={!!active?.edit && !active.editorOnly}
+            disabled={!active}
+            on:click={() => chooseMode('split')}><Columns2 size={15} />分栏</button
           >
         </div>
         <div class="menu-host">
@@ -1603,6 +1993,27 @@
             on:click={() => (menu = !menu)}><Ellipsis size={19} /></button
           >{#if menu}<div class="dropdown">
               <button
+                disabled={!active || busy}
+                on:click={() => active && run(() => closeTab(active!.id))}
+                >关闭当前文档 <kbd>Ctrl W</kbd></button
+              >
+              <button disabled={!active || busy} on:click={() => run(() => saveTab(active!))}
+                >保存文档 <kbd>Ctrl S</kbd></button
+              >
+              <button
+                on:click={() => {
+                  menu = false;
+                  showQuick();
+                }}>快速打开文档 <kbd>Ctrl P</kbd></button
+              >
+              <button
+                disabled={!active}
+                on:click={() => {
+                  menu = false;
+                  find();
+                }}>查找正文 <kbd>Ctrl F</kbd></button
+              >
+              <button
                 on:click={() => {
                   menu = false;
                   preferencesOpen = true;
@@ -1611,9 +2022,23 @@
               <button disabled={busy} on:click={() => run(showRecovery)}
                 ><Clock3 size={16} />恢复草稿</button
               >
-              <button disabled={!navState.closed || busy} on:click={() => run(reopenClosed)}>重新打开关闭的标签 <kbd>Ctrl Shift T</kbd></button>
-              <button disabled={!active || busy} on:click={() => { menu = false; historyAction('undo'); }}>撤销 <kbd>Ctrl Z</kbd></button>
-              <button disabled={!active || busy} on:click={() => { menu = false; historyAction('redo'); }}>重做 <kbd>Ctrl Y</kbd></button>
+              <button disabled={!navState.closed || busy} on:click={() => run(reopenClosed)}
+                >重新打开关闭的标签 <kbd>Ctrl Shift T</kbd></button
+              >
+              <button
+                disabled={!active || busy}
+                on:click={() => {
+                  menu = false;
+                  historyAction('undo');
+                }}>撤销 <kbd>Ctrl Z</kbd></button
+              >
+              <button
+                disabled={!active || busy}
+                on:click={() => {
+                  menu = false;
+                  historyAction('redo');
+                }}>重做 <kbd>Ctrl Y</kbd></button
+              >
               <button on:click={() => run(openFiles)}>打开文件 <kbd>Ctrl O</kbd></button><button
                 on:click={() => run(openFolder)}>打开文件夹 <kbd>Ctrl Shift O</kbd></button
               ><button disabled={!active} on:click={() => run(() => saveTab(active!, true))}
@@ -1635,62 +2060,126 @@
         </div>
       </div>
     </header>
-    <div class="tabbar" aria-label="已打开文档">
-      <div class="tabs" role="tablist">
-        {#each tabs as tab}<div class="tab" class:active={tab.id === activeId}>
-            <button
-              role="tab"
-              aria-selected={tab.id === activeId}
-              class="tab-select"
-              title={tab.path || tab.name}
-              on:click={() => {
-                selectTab(tab.id);
-              }}
-              ><FileText size={14} /><span>{tab.name}</span>{#if dirty(tab)}<span
-                  class="dirty-dot"
-                  aria-label="未保存"
-                ></span>{/if}</button
-            ><button
-              class="tab-close"
-              aria-label={`关闭 ${tab.name}`}
-              disabled={busy}
-              on:click={() => run(() => closeTab(tab.id))}><X size={13} /></button
-            >
-          </div>{/each}
-      </div>
-      <button class="tab-new" aria-label="新建文档" title="新建 Ctrl+N" on:click={() => notebookMode ? notebookPanel?.newNote() : newTab()}
-        ><Plus size={17} /></button
-      >
-    </div>
+    {#if tabs.length > 1}<div class="tabbar" aria-label="已打开文档">
+        <div class="tabs" role="tablist">
+          {#each tabs as tab}<div class="tab" class:active={tab.id === activeId}>
+              <button
+                role="tab"
+                aria-selected={tab.id === activeId}
+                class="tab-select"
+                title={tab.path || tab.name}
+                on:click={() => {
+                  selectTab(tab.id);
+                }}
+                ><FileText size={14} /><span>{tab.name}</span>{#if dirty(tab)}<span
+                    class="dirty-dot"
+                    aria-label="未保存"
+                  ></span>{/if}</button
+              ><button
+                class="tab-close"
+                aria-label={`关闭 ${tab.name}`}
+                disabled={busy}
+                on:click={() => run(() => closeTab(tab.id))}><X size={13} /></button
+              >
+            </div>{/each}
+        </div>
+        <button
+          class="tab-new"
+          aria-label="新建标签"
+          title="新建 Ctrl+N"
+          on:click={() => (notebookMode ? newDocument() : newTab())}><Plus size={17} /></button
+        >
+      </div>{/if}
     {#if error}<div class="error-banner" role="alert">
         <span>{error}</span><button aria-label="关闭错误提示" on:click={() => (error = '')}
           ><X size={16} /></button
         >
       </div>{/if}
     {#if active?.external}<div class="external-banner">
-        <span>此文件已被外部修改或移动。保存时将检查冲突。</span><button disabled={busy} on:click={() => run(() => compareExternal(active!))}>比较版本</button><button
+        <span>此文件已被外部修改或移动。保存时将检查冲突。</span><button
           disabled={busy}
-          on:click={() => run(() => reloadTab(active!))}>重新加载</button
+          on:click={() => run(() => compareExternal(active!))}>比较版本</button
+        ><button disabled={busy} on:click={() => run(() => reloadTab(active!))}>重新加载</button
         ><button on:click={() => patch(active!.id, { external: false })} aria-label="暂时关闭提示"
           ><X size={14} /></button
         >
       </div>{/if}
     {#if active}
       {#if active.livePreview !== undefined}<div class="large-document-bar" role="status">
-        <span>{active.livePreview ? '大文档 · 实时预览' : '大文档 · 手动预览'}{active.livePreview === false && active.previewSource !== active.content ? ' · 预览待刷新' : ''}</span>
-        <button on:click={() => { flushDocuments(); if (active) patch(active.id, { previewSource: active.content }); }}>刷新预览</button>
-        <button on:click={() => { flushDocuments(); if (active) patch(active.id, { livePreview: !active.livePreview, previewSource: active.content }); }}>{active.livePreview ? '改为手动预览' : '启用实时预览'}</button>
-      </div>{/if}
-      <div class="document-meta">
-        {#if noteForPath(library, active.path)}<span class="note-save-status" role="status">{active.external || autosave.blocked.has(active.id) ? '保存失败 · 请处理冲突或重试保存' : library?.pending.length ? '保存暂停 · 请恢复文件操作' : savingNotes[active.id] === '保存中' ? '保存中' : dirty(active) ? '待保存' : '已保存'}</span><button disabled={notebookMutation} on:click={() => { notebookMode = true; tick().then(() => notebookPanel?.insertLink()); }}>插入笔记链接</button>{/if}
-        <span>{active.edit ? '书写，让想法成形' : '专注此刻，静心阅读'}</span><span
-          >{active.edit ? 'MARKDOWN / PREVIEW' : 'READING MODE'}</span
-        >
-      </div>
+          <span
+            >{active.livePreview ? '大文档 · 实时预览' : '大文档 · 手动预览'}{active.livePreview ===
+              false && active.previewSource !== active.content
+              ? ' · 预览待刷新'
+              : ''}</span
+          >
+          <button
+            on:click={() => {
+              flushDocuments();
+              if (active) patch(active.id, { previewSource: active.content });
+            }}>刷新预览</button
+          >
+          <button
+            on:click={() => {
+              flushDocuments();
+              if (active)
+                patch(active.id, {
+                  livePreview: !active.livePreview,
+                  previewSource: active.content,
+                });
+            }}>{active.livePreview ? '改为手动预览' : '启用实时预览'}</button
+          >
+        </div>{/if}
+      {#if active.edit || activeNote}
+        <div class="document-meta" class:with-insert={active.edit}>
+          {#if active.edit}
+            {#key active.id}
+              <DirectoryMenu label="插入" align="left">
+                <svelte:fragment slot="trigger">
+                  <Plus size={16} />插入<ChevronDown size={14} />
+                </svelte:fragment>
+                <button disabled={busy} on:click={() => run(() => insertContent('link'))}>
+                  <Link2 size={16} />网页链接
+                </button>
+                {#if activeNote}
+                  <button
+                    disabled={busy || notebookMutation}
+                    on:click={() => {
+                      notebookMode = true;
+                      tick().then(() => notebookPanel?.insertLink());
+                    }}><BookMarked size={16} />笔记链接</button
+                  >
+                {/if}
+                <button disabled={busy} on:click={() => run(() => insertContent('image'))}>
+                  <ImageIcon size={16} />图片
+                </button>
+                <button disabled={busy} on:click={() => run(() => insertContent('table'))}>
+                  <Table2 size={16} />表格
+                </button>
+              </DirectoryMenu>
+            {/key}
+          {/if}
+          {#if activeNote}
+            <span class="note-save-status" role="status">
+              {active.external ||
+              savingNotes[active.id] === '保存失败' ||
+              autosave.blocked.has(active.id)
+                ? '保存失败 · 请处理冲突或重试保存'
+                : library?.pending.length
+                  ? '保存暂停 · 请恢复文件操作'
+                  : savingNotes[active.id] === '保存中'
+                    ? '保存中'
+                    : dirty(active)
+                      ? '待保存'
+                      : '已保存'}
+            </span>
+          {/if}
+        </div>
+      {/if}
       <div
         class="document-split"
         bind:this={splitHost}
-        class:editing={active.edit}
+        class:editing={active.edit && !active.editorOnly}
+        class:editor-only={active.edit && active.editorOnly}
         style={`--editor-ratio:${ratio}%`}
       >
         {#if active.edit}<div class="editor-panel">
@@ -1710,7 +2199,12 @@
                   if (!target) return;
                   if (desktop) backups.markPending(owner, flushDocuments);
                   if (byteLength >= 5 * 1024 * 1024 && target.livePreview === undefined)
-                    patch(owner, { byteLength, pending: true, livePreview: false, previewSource: target.content });
+                    patch(owner, {
+                      byteLength,
+                      pending: true,
+                      livePreview: false,
+                      previewSource: target.content,
+                    });
                   else patch(owner, { byteLength, pending: true });
                 }}
                 onchange={(value, owner) => patch(owner, { content: value, pending: false })}
@@ -1734,14 +2228,21 @@
               if (e.key === 'ArrowRight') ratio = Math.min(72, ratio + 2);
             }}
           ></div>{/if}
-        {#key active.id}<Preview
+        {#key active.id + ':' + notebookPreviewVersion}<Preview
             bind:this={preview}
-            content={active.livePreview === false ? active.previewSource ?? active.content : active.content}
-            stale={active.pending || (active.livePreview === false && active.previewSource !== active.content)}
+            content={active.livePreview === false
+              ? (active.previewSource ?? active.content)
+              : active.content}
+            stale={active.pending ||
+              (active.livePreview === false && active.previewSource !== active.content)}
             ontask={(offset, checked, source) => {
               if (!active || active.pending || source !== active.content) return;
               if (!/^\[[ xX]\]$/.test(active.content.slice(offset, offset + 3))) return;
-              const content = changeDocument(active.id, active.content, { from: offset + 1, to: offset + 2, insert: checked ? 'x' : ' ' });
+              const content = changeDocument(active.id, active.content, {
+                from: offset + 1,
+                to: offset + 2,
+                insert: checked ? 'x' : ' ',
+              });
               patch(active.id, { content, pending: false, previewSource: content });
             }}
             {reading}
@@ -1771,11 +2272,35 @@
         <div>
           <button class="primary" disabled={busy} on:click={() => run(openFiles)}
             ><FolderOpen size={17} />打开文档</button
-          ><button class="secondary" on:click={() => newTab()}><Plus size={17} />新建文档</button>
+          ><button class="secondary" on:click={newDocument}
+            ><Plus size={17} />{notebookMode ? '新建笔记' : '新建文档'}</button
+          >
         </div>
         <span class="drop-hint">也可以将 .md 文件拖到这里</span>
       </div>{/if}
     <footer class="statusbar">
+      <div class="zoom-controls" role="group" aria-label="文档缩放">
+        <button
+          aria-label="缩小文档"
+          title="缩小 Ctrl+-"
+          disabled={busy || zoom <= MIN_ZOOM}
+          on:click={() => (zoom = normalizeZoom(zoom - 10))}><Minus size={14} /></button
+        >
+        <button
+          class="zoom-reset"
+          aria-label={`当前缩放 ${zoom}%，点击恢复 100%`}
+          title="恢复 100% Ctrl+0"
+          disabled={busy}
+          on:click={() => (zoom = 100)}>{zoom}%</button
+        >
+        <button
+          aria-label="放大文档"
+          title="放大 Ctrl++"
+          disabled={busy || zoom >= MAX_ZOOM}
+          on:click={() => (zoom = normalizeZoom(zoom + 10))}><Plus size={14} /></button
+        >
+      </div>
+
       <span
         >{#if busy}<span class="status-dot pending"></span>正在处理…{:else}<Check
             size={13}

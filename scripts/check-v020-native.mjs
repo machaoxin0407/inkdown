@@ -28,7 +28,7 @@ const results = [],
   errors = [];
 async function check(name, fn) {
   try {
-    await expect(page.locator('.open-folder')).toBeEnabled();
+    await expect(page.locator('.toolbar [aria-label=快速打开]')).toBeEnabled();
     await fn();
     results.push({ name, passed: true });
     console.log('PASS', name);
@@ -98,16 +98,17 @@ try {
     await expect(page.locator('.cm-content')).toHaveText('# 本机未保存');
     await page.keyboard.press('Control+w');
     await page.getByRole('button', { name: '放弃修改', exact: true }).click();
-    await expect(page.locator('.open-folder')).toBeEnabled();
+    await expect(page.locator('.toolbar [aria-label=快速打开]')).toBeEnabled();
   });
   await pick(workspace);
   await page.keyboard.press('Control+Shift+o');
-  await expect(page.locator('.section-label').first()).toContainText('文档 库');
+  await expect(page.locator('.directory-heading').first()).toContainText('文档 库');
   await check('tree expansion survives refresh and creation', async () => {
     await page.getByRole('button', { name: '子目录', exact: true }).click();
     await expect(
       page.getByRole('button', { name: '另一份.md', exact: true }).first(),
     ).toBeVisible();
+    await page.getByLabel('文件目录操作').click();
     await page.getByRole('button', { name: '刷新文件树' }).click();
     await expect(
       page.getByRole('button', { name: '另一份.md', exact: true }).first(),
@@ -117,14 +118,14 @@ try {
   });
   await check('workspace search includes disk and unsaved overlays', async () => {
     await page.getByRole('button', { name: '测试.md', exact: true }).first().click();
-    await expect(page.locator('.open-folder')).toBeEnabled();
+    await expect(page.locator('.toolbar [aria-label=快速打开]')).toBeEnabled();
     await page.getByRole('button', { name: '编辑', exact: true }).click();
     await page.locator('.cm-content').fill('# 未保存搜索词');
     await page.keyboard.press('Control+Shift+f');
     await page.getByLabel('搜索工作区正文', { exact: true }).fill('未保存搜索词');
     await expect(page.locator('.workspace-hit')).toHaveCount(1);
     await page.locator('.workspace-hit').click();
-    await expect(page.locator('.open-folder')).toBeEnabled();
+    await expect(page.locator('.toolbar [aria-label=快速打开]')).toBeEnabled();
     await expect(page.locator('.cm-content')).toHaveText('# 未保存搜索词');
     const result = await invoke('search_workspace', {
       path: workspace,
@@ -178,7 +179,7 @@ try {
     await page.getByRole('button', { name: '确定', exact: true }).click();
     await page.getByRole('button', { name: '仅重命名', exact: true }).click();
     await page.getByRole('button', { name: '关闭重命名预览', exact: true }).click();
-    await expect(page.getByRole('tab', { name: '改名.md', exact: true })).toBeVisible();
+    await expect(page.locator('.breadcrumb strong')).toHaveText('改名.md');
     expect(await readFile(join(workspace, '改名.md'), 'utf8')).toContain('未保存搜索词');
     const path = await invoke('create_entry', {
       parent: workspace,
@@ -206,6 +207,7 @@ try {
       '<svg xmlns="http://www.w3.org/2000/svg" width="50" height="50"><rect width="50" height="50" fill="red"/></svg>',
     );
     await pick(image);
+    await page.getByLabel('插入', { exact: true }).click();
     await page.getByRole('button', { name: '图片', exact: true }).click();
     await expect(page.locator('.cm-content')).toContainText('assets/image-');
     expect((await readdir(join(workspace, 'assets'))).length).toBe(1);
@@ -251,7 +253,7 @@ try {
     const count = (await readdir(join(workspace, 'assets'))).length;
     await pick(null);
     await paste();
-    await expect(page.locator('.open-folder')).toBeEnabled();
+    await expect(page.locator('.toolbar [aria-label=快速打开]')).toBeEnabled();
     await expect(page.locator('.cm-content')).not.toContainText('assets/');
     expect((await readdir(join(workspace, 'assets'))).length).toBe(count);
     await pick(join(workspace, '粘贴.md'));

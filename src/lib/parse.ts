@@ -104,7 +104,7 @@ md.renderer.rules.image = (tokens, i) => {
     src = token.attrGet('src') || '',
     alt = token.content;
   if (/^(?:[a-z][a-z\d+.-]*:|\/\/|\\\\)/i.test(src))
-    return `<span class="image-placeholder">网络或外部图片未加载 · ${escape(alt || src)}</span>`;
+    return `<span class="image-placeholder">网络或外部图片未加载 · ${escape(alt || src)}。请粘贴截图或从本地插入图片。</span>`;
   return `<span class="local-image" data-image="${escape(src)}" data-alt="${escape(alt)}">图片 · ${escape(alt || src)}</span>`;
 };
 md.core.ruler.after('inline', 'tasks', (state) => {

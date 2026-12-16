@@ -44,7 +44,7 @@ await check('reading find', async () => {
   await page.getByRole('button', { name: '关闭查找' }).click();
 });
 await check('source edit and live preview', async () => {
-  await page.getByRole('button', { name: '编辑', exact: true }).click();
+  await page.getByRole('button', { name: '分栏', exact: true }).click();
   const cm = page.locator('.cm-content');
   await cm.waitFor();
   await cm.click();

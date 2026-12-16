@@ -1,18 +1,26 @@
 <script lang="ts">
-  import { onMount } from 'svelte';
+  import { onMount, tick } from 'svelte';
+  import QuickCreate from './QuickCreate.svelte';
   import {
     BookOpen,
     Plus,
     ChevronDown,
-    PanelLeft,
-    Search,
+    History,
+    ArrowLeft,
+    Book,
+    Folder,
+    ChevronRight,
     FileText,
     Trash2,
     FolderOpen,
   } from 'lucide-svelte';
+  import DirectoryMenu from './DirectoryMenu.svelte';
+  import DirectorySearch from './DirectorySearch.svelte';
+  import { notebookRows } from './lib/directory';
   import { api, desktop } from './lib/api';
   import {
     absolute,
+    noteForPath,
     notebookApi,
     prepareImport,
     structureEdits,
@@ -24,22 +32,33 @@
   import { pathKey, sourceVersion } from './lib/types';
   import type { SearchHit } from './lib/workspace';
   import { modalFocus } from './lib/focus';
+  import { RefreshCoordinator } from './lib/refresh';
+  const refreshes = new RefreshCoordinator<NotebookLibrary>();
   export let library: NotebookLibrary | null = null;
   export let tabs: Tab[] = [];
   export let activePath = '';
+  export let ready = false;
   export let revision = 0;
   export let onopen: (path: string, edit?: boolean) => Promise<void>;
   export let onhit: (hit: SearchHit) => Promise<void>;
   export let onbefore: () => Promise<void>;
-  export let onafter: (result: OperationOutcome, action: string, paths: string[]) => Promise<void>;
-  export let onrelease: () => void;
+  export let onafter: (result: OperationOutcome) => Promise<void>;
+  export let onrelease: (focusEditor: boolean) => void;
   export let onlink: (item: LibraryItem) => void;
-  export let onfiles: () => void;
+  export let recent: string[] = [];
+  export let showSidebar: () => void;
+  export let dismissSidebar: () => void;
+  let recentVisible = false,
+    composing = false;
+  function resetView() {
+    cancelLink();
+    recentVisible = false;
+    trashVisible = false;
+    quick = null;
+  }
   export let onerror: (e: unknown) => void;
   let selected = '',
     sort = 'manual',
-    treeVisible = true,
-    listVisible = true,
     collapsed: string[] = [];
   export let working = false;
   let query = '',
@@ -48,17 +67,30 @@
     dragId = '',
     searchToken = 0;
   let results: { item: LibraryItem; hit?: SearchHit }[] = [],
+    skipped = 0,
+    lastSearch = '',
     searching = false;
   let form: {
     kind: string;
     item?: LibraryItem;
     name: string;
     parent: string;
-    template: boolean;
     trashId?: string;
   } | null = null;
   let confirmation: { title: string; text: string; resolve: (ok: boolean) => void } | null = null;
-  let linkMode = false;
+  let linkOwner = '';
+  $: linkMode = !!linkOwner && linkOwner === activePath;
+  $: if (linkOwner && linkOwner !== activePath) cancelLink();
+  function cancelLink() {
+    linkOwner = '';
+    query = '';
+  }
+  let quick: { kind: string; parent: string; name: string; template: boolean } | null = null;
+  let quickError = '';
+  $: quickLocation =
+    quick?.kind === 'notebook'
+      ? '笔记库'
+      : library?.items.find((i) => i.id === quick?.parent)?.path || '我的笔记';
   let status = '';
   const colors = ['#68866f', '#6285a8', '#b17c64', '#9a7eaf', '#b39956'];
   const preferences = () => {
@@ -71,28 +103,78 @@
   const pref = preferences();
   selected = pref.selected || '';
   sort = pref.sort || 'manual';
-  collapsed = pref.collapsed || [];
-  treeVisible = pref.treeVisible !== false;
+  collapsed = Array.isArray(pref.collapsed) ? pref.collapsed : [];
+  scope = pref.scope === 'book' ? 'book' : 'library';
+  let lastPath = activePath;
+  function revealNote(item: LibraryItem) {
+    selected = item.parent;
+    trashVisible = false;
+    expandTo(selected);
+    void tick().then(() =>
+      document.querySelector('.note-row.selected')?.scrollIntoView({ block: 'nearest' }),
+    );
+    if (quick?.kind === 'note') quick.parent = selected;
+  }
+  // Only follow navigation. Polling or choosing a folder manually must not
+  // bring the user back to the folder containing the open document.
+  $: if (!ready) lastPath = activePath;
+  else if (lastPath !== activePath) {
+    lastPath = activePath;
+    const item = activePath && noteForPath(library, activePath);
+    if (item) revealNote(item);
+  }
   $: if (library)
     localStorage.setItem(
       'inkdown.notebooks.ui',
-      JSON.stringify({ selected, sort, collapsed, treeVisible }),
+      JSON.stringify({
+        selected,
+        sort,
+        scope,
+        collapsed,
+      }),
     );
   $: books =
     library?.items.filter((i) => i.kind === 'notebook').sort((a, b) => a.order - b.order) || [];
   $: chosen = library?.items.find((i) => i.id === selected);
   $: bookId = chosen?.kind === 'chapter' ? chosen.parent : chosen?.id;
   $: folders = library?.items.filter((i) => i.kind !== 'note') || [];
-  $: notes = (
-    library?.items.filter((i) => i.kind === 'note' && (!selected || i.parent === selected)) || []
-  ).sort((a, b) =>
-    sort === 'recent'
-      ? (library?.summaries[b.id]?.updatedAt || 0) - (library?.summaries[a.id]?.updatedAt || 0)
-      : a.order - b.order,
-  );
-  $: if (library && selected && !library.items.some((i) => i.id === selected))
-    selected = library.items.find((i) => i.kind === 'notebook')?.id || '';
-  $: scheduleSearch(query, scope, bookId, library, revision);
+  $: rows = notebookRows(library, collapsed, sort);
+  $: browsing = !!query.trim() || linkMode || recentVisible || trashVisible;
+  $: visibleResults = query.trim()
+    ? results
+    : otherResults(library, recentVisible, recent, scope, bookId, linkMode);
+  function otherResults(
+    l: NotebookLibrary | null,
+    showRecent: boolean,
+    paths: string[],
+    searchScope: string,
+    book: string | undefined,
+    link: boolean,
+  ): typeof results {
+    if (!l) return [];
+    if (showRecent)
+      return [...new Set(paths.map(pathKey))].flatMap((path) => {
+        const item = noteForPath(l, path);
+        return item ? [{ item }] : [];
+      });
+    if (!link) return [];
+    const parents = new Set(
+      l.items.filter((i) => i.parent === book && i.kind === 'chapter').map((i) => i.id),
+    );
+    return l.items
+      .filter(
+        (i) =>
+          i.kind === 'note' &&
+          (searchScope === 'library' || i.parent === book || parents.has(i.parent)),
+      )
+      .map((item) => ({ item }));
+  }
+  $: if (library && !folders.some((item) => item.id === selected)) selected = books[0]?.id || '';
+  $: if (quick?.parent && library && !folders.some((i) => i.id === quick?.parent) && !working) {
+    quick = null;
+    status = '原目录已不存在，请重新选择新建位置。';
+  }
+  $: scheduleSearch(composing ? '' : query, scope, bookId, library, revision);
   let searchTimer: ReturnType<typeof setTimeout>;
   function scheduleSearch(
     q: string,
@@ -103,13 +185,20 @@
   ) {
     clearTimeout(searchTimer);
     const token = ++searchToken;
+    const key = JSON.stringify([q.trim(), searchScope, book, l?.root, l?.revision]);
+    if (lastSearch !== key) {
+      results = [];
+      skipped = 0;
+      lastSearch = key;
+    }
     if (!q.trim() || !l) {
       results = [];
       searching = false;
       return;
     }
+    searching = true;
     searchTimer = setTimeout(async () => {
-      searching = true;
+      let failures = 0;
       const out: typeof results = [];
       try {
         for (const item of l.items.filter(
@@ -122,17 +211,25 @@
           if (token !== searchToken) return;
           const path = absolute(l.root, item.path),
             tab = tabs.find((t) => pathKey(t.path) === pathKey(path));
-          const hits = await api.searchDocument(
-            path,
-            q.trim(),
-            false,
-            tab ? { path, content: tab.content, sourceVersion: sourceVersion(tab) } : undefined,
-          );
-          if (hits.length || item.name.toLowerCase().includes(q.trim().toLowerCase()))
-            out.push({ item, hit: hits[0] });
+          let hit: SearchHit | undefined;
+          try {
+            [hit] = await api.searchDocument(
+              path,
+              q.trim(),
+              false,
+              tab ? { path, content: tab.content, sourceVersion: sourceVersion(tab) } : undefined,
+            );
+          } catch {
+            failures++;
+          }
+          if (hit || item.name.toLowerCase().includes(q.trim().toLowerCase()))
+            out.push({ item, hit });
           if (out.length >= 500) break;
         }
-        if (token === searchToken) results = out;
+        if (token === searchToken) {
+          results = out;
+          skipped = failures;
+        }
       } catch (e) {
         if (token === searchToken) onerror(e);
       } finally {
@@ -148,8 +245,9 @@
     confirmation = null;
     c?.resolve(ok);
   }
-  async function run(work: () => Promise<void>) {
+  async function run(work: () => Promise<void>, focusEditor = false) {
     if (working) return;
+    refreshes.invalidate();
     working = true;
     try {
       await work();
@@ -157,14 +255,19 @@
       onerror(e);
     } finally {
       working = false;
-      onrelease();
+      onrelease(focusEditor);
+      if (quick) void tick().then(() => document.getElementById('notebook-quick-name')?.focus());
     }
   }
   export async function refresh() {
     if (!library || working) return;
     const root = library.root;
-    const updated = await notebookApi.refresh(root);
-    if (library?.root === root && !working) library = updated;
+    await refreshes.run(
+      () => notebookApi.refresh(root),
+      (updated) => {
+        if (library?.root === root && !working) library = updated;
+      },
+    );
   }
   async function openLibrary(create: boolean) {
     if (!desktop) throw new Error('笔记库需要在桌面版中使用');
@@ -185,57 +288,159 @@
       library = await notebookApi.open(path, false, true);
     }
     localStorage.setItem('inkdown.notebooks.root', library.root);
+    cancelLink();
+    trashVisible = false;
+    status = '';
     selected = library.items.find((i) => i.kind === 'notebook')?.id || '';
+    quick = null;
+    recentVisible = false;
+    const current = noteForPath(library, activePath);
+    if (current) selected = current.parent;
+    const selectedBook = library.items.find((item) => item.id === selected)?.parent;
+    collapsed = library.items
+      .filter((item) => item.kind !== 'note' && item.id !== selected && item.id !== selectedBook)
+      .map((item) => item.id);
+    if (create) newForm('note', selected);
   }
-  function newForm(kind: string) {
-    form = {
+  function newForm(kind: string, parent?: string, template = false) {
+    quickError = '';
+    query = '';
+    trashVisible = false;
+    linkOwner = '';
+    recentVisible = false;
+    showSidebar();
+    if (parent) selected = parent;
+    quick = {
       kind,
       name: '',
-      parent: kind === 'notebook' ? '' : kind === 'chapter' ? bookId || '' : selected,
-      template: false,
+      parent:
+        parent ??
+        (kind === 'notebook'
+          ? ''
+          : kind === 'chapter'
+            ? bookId || ''
+            : selected || books[0]?.id || ''),
+      template,
     };
+    expandTo(quick.parent);
+    void tick().then(() => document.getElementById('notebook-quick-name')?.focus());
   }
-  export function newNote() {
-    if (!library || !selected) {
-      status = '请先创建或选择笔记本';
+  export function newNote(template = false) {
+    if (working || library?.pending.length) return;
+    showSidebar();
+    if (!library) {
+      void run(() => openLibrary(true));
       return;
     }
-    newForm('note');
+    newForm('note', undefined, template);
+  }
+  async function createQuick() {
+    if (!quick || !library || working || library.pending.length) return;
+    const q = quick;
+    quickError = '';
+    await run(async () => {
+      try {
+        await onbefore();
+        library = await notebookApi.refresh(library!.root);
+        let parent = q.parent;
+        if (q.kind === 'note' && !parent) {
+          let book = library.items.find((i) => i.kind === 'notebook');
+          if (!book) {
+            library = await notebookApi.create(library, '', 'notebook', '我的笔记');
+            book = library.items.find((i) => i.kind === 'notebook');
+          }
+          parent = book!.id;
+        }
+        const name =
+          q.name.trim() ||
+          (q.kind === 'note' ? '未命名笔记' : q.kind === 'chapter' ? '新章节' : '新笔记本');
+        const ids = new Set(library.items.map((i) => i.id));
+        const content = q.template
+          ? `# ${name}\n\n## 我的理解\n\n## 参考资料\n\n## 相关知识\n\n## 还没弄懂的问题\n`
+          : '';
+        library = await notebookApi.create(library, parent, q.kind, name, content);
+        const created = library.items.find((i) => !ids.has(i.id));
+        quick = null;
+        if (created?.kind === 'note') {
+          selected = created.parent;
+          await onopen(absolute(library.root, created.path), true);
+          dismissSidebar();
+        } else if (created) {
+          selected = created.id;
+          if (q.parent) collapsed = collapsed.filter((id) => id !== q.parent);
+        }
+      } catch (e) {
+        quickError = String(e);
+        throw e;
+      }
+    }, q.kind === 'note');
+    if (quick === q)
+      await tick().then(() => document.getElementById('notebook-quick-name')?.focus());
   }
   export function insertLink() {
-    linkMode = true;
+    if (!activePath || working) return;
+    quick = null;
+    trashVisible = false;
+    linkOwner = activePath;
     query = '';
-    listVisible = true;
+    focusSearch();
   }
-  export function toggleTree() {
-    treeVisible = !treeVisible;
-    if (treeVisible && matchMedia('(max-width:1050px)').matches) listVisible = false;
+  export function focusSearch() {
+    if (!library || working || form || confirmation) return;
+    trashVisible = false;
+    recentVisible = false;
+    showSidebar();
+    void tick().then(() => {
+      const input = document.getElementById('notebook-search') as HTMLInputElement;
+      input?.focus();
+      input?.select();
+    });
   }
-  function toggleList() {
-    listVisible = !listVisible;
-    if (listVisible && matchMedia('(max-width:1050px)').matches) treeVisible = false;
+  function expandTo(id: string) {
+    const parent = library?.items.find((i) => i.id === id)?.parent;
+    collapsed = collapsed.filter((v) => v !== id && v !== parent);
+  }
+  export function locate(id: string) {
+    resetView();
+    showSidebar();
+    selected = id;
+    expandTo(id);
+    void tick().then(() =>
+      document.querySelector('.notebook-tree .target')?.scrollIntoView({ block: 'nearest' }),
+    );
+  }
+  function selectFolder(id: string) {
+    selected = id;
+    if (quick?.kind === 'note') {
+      quick.parent = id;
+      expandTo(id);
+      void tick().then(() => document.getElementById('notebook-quick-name')?.focus());
+    } else {
+      quick = null;
+      collapsed = collapsed.includes(id) ? collapsed.filter((v) => v !== id) : [...collapsed, id];
+    }
+  }
+  function chooseNote(item: LibraryItem, hit?: SearchHit) {
+    if (!library || working) return;
+    if (linkMode) {
+      onlink(item);
+      resetView();
+      dismissSidebar();
+      return;
+    }
+    void run(async () => {
+      if (hit) await onhit(hit);
+      else await onopen(absolute(library!.root, item.path));
+      resetView();
+      revealNote(item);
+      dismissSidebar();
+    }, true);
   }
   async function submit() {
     if (!form || !library) return;
     const f = form;
     form = null;
-    await run(async () => {
-      if (f.kind === 'move' || f.kind === 'restore') {
-        await structure(f.item!, f.kind, f.parent, f.name, f.trashId);
-        return;
-      }
-      await onbefore();
-      const oldIds = new Set(library!.items.map((i) => i.id));
-      const content = f.template
-        ? `# ${f.name}\n\n## 我的理解\n\n## 参考资料\n\n## 相关知识\n\n## 还没弄懂的问题\n`
-        : '';
-      library = await notebookApi.create(library!, f.parent, f.kind, f.name, content);
-      const created = library.items.find((i) => !oldIds.has(i.id));
-      if (created?.kind === 'note') {
-        selected = created.parent;
-        await onopen(absolute(library.root, created.path), true);
-      } else if (created) selected = created.id;
-    });
+    await run(() => structure(f.item!, f.kind, f.parent, f.name, f.trashId));
   }
   async function structure(
     item: LibraryItem,
@@ -266,16 +471,12 @@
     } finally {
       library = await notebookApi.refresh(library.root);
     }
-    await onafter(
-      result!,
-      action,
-      plan.moves.map((m) => m.oldPath),
-    );
+    await onafter(result!);
     if (result!.errors.length) status = result!.errors.join('\n');
     else status = action === 'trash' ? '已移入回收站' : '已完成整理';
   }
   function moveForm(item: LibraryItem) {
-    form = { kind: 'move', item, name: item.name, parent: item.parent, template: false };
+    form = { kind: 'move', item, name: item.name, parent: item.parent };
   }
   async function reorder(item: LibraryItem, direction: number) {
     if (!library) return;
@@ -297,13 +498,11 @@
     if (!item || item.id === target.id || !library) return;
     if (item.kind === target.kind && item.parent === target.parent) {
       const siblings = library.items
-        .filter((i) => i.parent === item.parent && i.kind === item.kind && i.id !== item.id)
+        .filter((i) => i.parent === item.parent && i.kind === item.kind)
         .sort((a, b) => a.order - b.order);
-      siblings.splice(
-        siblings.findIndex((i) => i.id === target.id),
-        0,
-        item,
-      );
+      const destination = siblings.findIndex((i) => i.id === target.id);
+      siblings.splice(siblings.indexOf(item), 1);
+      siblings.splice(destination, 0, item);
       library = await notebookApi.style(
         library,
         siblings.map((i) => i.id),
@@ -316,6 +515,7 @@
   }
   async function importNotes() {
     if (!library || !selected) return;
+    expandTo(selected);
     const sources = await api.chooseFiles();
     if (!sources) return;
     await onbefore();
@@ -357,21 +557,16 @@
     )
       result = await notebookApi.recover(library.root, operation, true);
     library = await notebookApi.refresh(library.root);
-    await onafter(
-      result,
-      'recover',
-      library.trash.map((t) => t.originalPath),
-    );
+    await onafter(result);
     status = result.complete ? '已恢复操作' : result.errors.join('\n');
   }
   onMount(() => {
-    const dismissMenus = (event: MouseEvent) => {
-      const summary = (event.target as Element).closest('.notebook-menu > summary');
-      for (const menu of document.querySelectorAll<HTMLDetailsElement>('.notebook-menu[open]'))
-        if (menu !== summary?.parentElement) menu.open = false;
-    };
-    document.addEventListener('click', dismissMenus);
     const modalKeys = (event: KeyboardEvent) => {
+      if (event.key === 'Escape' && !event.isComposing && !form && !confirmation && browsing) {
+        event.stopPropagation();
+        resetView();
+        return;
+      }
       if (form || confirmation) {
         event.stopPropagation();
         if (event.key === 'Escape') {
@@ -382,21 +577,14 @@
       }
     };
     document.addEventListener('keydown', modalKeys);
-    const narrow = matchMedia('(max-width: 1050px)');
-    const resize = () => {
-      if (narrow.matches) listVisible = false;
-    };
-    resize();
-    narrow.addEventListener('change', resize);
     let stopped = false;
     const timer = setInterval(() => {
       if (!stopped && !working && library && !library.pending.length) void refresh().catch(onerror);
     }, 10000);
     return () => {
+      refreshes.invalidate();
       stopped = true;
-      narrow.removeEventListener('change', resize);
       document.removeEventListener('keydown', modalKeys);
-      document.removeEventListener('click', dismissMenus);
       clearInterval(timer);
       clearTimeout(searchTimer);
       searchToken++;
@@ -405,283 +593,272 @@
   });
 </script>
 
-<section
-  class="notebook-shell"
-  class:tree-collapsed={!treeVisible}
-  class:list-collapsed={!listVisible}
-  aria-label="笔记库"
->
-  <div class="notebook-tools">
-    <button title="显示或隐藏笔记本" aria-label="显示或隐藏笔记本" on:click={toggleTree}
-      ><PanelLeft size={16} /></button
+{#if !library}
+  <div class="notebook-welcome">
+    <BookOpen size={30} />
+    <h2>把知识收进墨页</h2>
+    <p>按科目建立笔记本，逐页整理你的理解。</p>
+    <button class="primary" disabled={working} on:click={() => run(() => openLibrary(true))}
+      >创建笔记库</button
     >
-    <button on:click={toggleList}>{listVisible ? '收起列表' : '笔记列表'}</button>
-    <button disabled={working} on:click={onfiles}>文件</button>
+    <button disabled={working} on:click={() => run(() => openLibrary(false))}>打开已有笔记库</button
+    >
+    <small>新库请选择空文件夹。笔记和图片都保存在本地。</small>
   </div>
-  {#if !library}
-    <div class="notebook-welcome">
-      <BookOpen size={32} />
-      <h2>把知识收进墨页</h2>
-      <p>按科目建立笔记本，逐页整理你的理解。</p>
-      <button class="primary" disabled={working} on:click={() => run(() => openLibrary(true))}
-        >创建笔记库</button
+{:else}
+  <DirectorySearch
+    id="notebook-search"
+    label="搜索笔记"
+    placeholder="搜标题或正文"
+    createLabel="新建笔记"
+    location={chosen?.path || '我的笔记'}
+    disabled={working || !!library.pending.length}
+    bind:query
+    bind:composing
+    onsearch={() => {
+      recentVisible = false;
+      trashVisible = false;
+      quick = null;
+    }}
+    oncreate={() => newNote()}
+  />
+  {#if library.pending.length}<div class="notebook-warning">
+      存在未完成的文件操作，自动保存已暂停。
+      {#each library.pending as operation}<button
+          disabled={working}
+          on:click={() => run(() => recover(operation))}>恢复操作</button
+        >{/each}
+    </div>{/if}
+  <div class="directory-heading">
+    {#if browsing}
+      <button class="return-tree" on:click={resetView}
+        ><ArrowLeft size={15} />{linkMode ? '取消插入链接' : '返回目录'}</button
       >
-      <button disabled={working} on:click={() => run(() => openLibrary(false))}
-        >打开已有笔记库</button
+      {#if query.trim() || linkMode}
+        <select aria-label="搜索范围" bind:value={scope}
+          ><option value="library">整个笔记库</option><option value="book" disabled={!bookId}
+            >当前笔记本</option
+          ></select
+        >
+      {:else}<span>{trashVisible ? '回收站' : '最近打开'}</span>{/if}
+    {:else}
+      <span class="grow">我的笔记本</span>
+      <button
+        class="nav-icon"
+        title="新建笔记本"
+        aria-label="新建笔记本"
+        disabled={working || !!library.pending.length}
+        on:click={() => newForm('notebook')}><Plus size={16} /></button
       >
-      <small>新库请选择空文件夹。笔记和图片都保存在本地。</small>
-    </div>
-  {:else}
-    {#if treeVisible}<nav class="notebook-tree" aria-label="笔记本与章节">
-        <header>
-          <strong>我的笔记本</strong><button
-            aria-label="新建笔记本"
-            disabled={working || !!library.pending.length}
-            on:click={() => newForm('notebook')}><Plus size={17} /></button
-          >
-        </header>
-        <div class="notebook-tree-scroll">
-          {#each books as book (book.id)}
-            <!-- svelte-ignore a11y_no_static_element_interactions -->
-            <div
-              class="notebook-folder"
-              on:dragover|preventDefault
-              on:drop|preventDefault|stopPropagation={() => run(() => drop(book))}
-            >
-              <div class="notebook-folder-line">
-                <button
-                  class="notebook-collapse"
-                  aria-label={`折叠 ${book.name}`}
-                  aria-expanded={!collapsed.includes(book.id)}
-                  on:click={() =>
-                    (collapsed = collapsed.includes(book.id)
-                      ? collapsed.filter((id) => id !== book.id)
-                      : [...collapsed, book.id])}><ChevronDown size={13} /></button
-                >
-                <button
-                  class:chosen={selected === book.id}
-                  class="notebook-folder-title"
-                  draggable={!working}
-                  on:dragstart={() => (dragId = book.id)}
-                  on:click={() => {
-                    selected = book.id;
-                    trashVisible = false;
-                    listVisible = true;
-                  }}><BookOpen size={16} color={book.color} /><span>{book.name}</span></button
-                >
-                <details class="notebook-menu">
-                  <summary aria-label={`管理 ${book.name}`}>⋯</summary>
-                  <div>
-                    <button
-                      on:click={() => {
-                        selected = book.id;
-                        form = { kind: 'chapter', name: '', parent: book.id, template: false };
-                      }}>新建章节</button
-                    >
-                    <button on:click={() => moveForm(book)}>重命名</button>
-                    <button on:click={() => run(() => reorder(book, -1))}>上移</button><button
-                      on:click={() => run(() => reorder(book, 1))}>下移</button
-                    >
-                    <div class="notebook-colors">
-                      {#each colors as color}<button
-                          style:background={color}
-                          aria-label={`颜色 ${color}`}
-                          on:click={() =>
-                            run(async () => {
-                              library = await notebookApi.style(library!, [book.id], color);
-                            })}
-                        ></button>{/each}
-                    </div>
-                    <button on:click={() => run(() => structure(book, 'trash'))}>移入回收站</button>
-                  </div>
-                </details>
-              </div>
-              {#if !collapsed.includes(book.id)}{#each library.items
-                  .filter((i) => i.kind === 'chapter' && i.parent === book.id)
-                  .sort((a, b) => a.order - b.order) as chapter (chapter.id)}
-                  <!-- svelte-ignore a11y_no_static_element_interactions -->
-                  <div
-                    class="notebook-chapter"
-                    on:dragover|preventDefault
-                    on:drop|preventDefault|stopPropagation={() => run(() => drop(chapter))}
-                  >
-                    <button
-                      class:chosen={selected === chapter.id}
-                      draggable={!working}
-                      on:dragstart={() => (dragId = chapter.id)}
-                      on:click={() => {
-                        selected = chapter.id;
-                        trashVisible = false;
-                        listVisible = true;
-                      }}><span>{chapter.name}</span></button
-                    >
-                    <details class="notebook-menu">
-                      <summary aria-label={`管理 ${chapter.name}`}>⋯</summary>
-                      <div>
-                        <button on:click={() => moveForm(chapter)}>重命名或移动</button><button
-                          on:click={() => run(() => reorder(chapter, -1))}>上移</button
-                        ><button on:click={() => run(() => reorder(chapter, 1))}>下移</button
-                        ><button on:click={() => run(() => structure(chapter, 'trash'))}
-                          >移入回收站</button
-                        >
-                      </div>
-                    </details>
-                  </div>
-                {/each}{/if}
-            </div>
-          {/each}
-          {#if !books.length}<p class="notebook-hint">创建第一个笔记本，开始记录。</p>{/if}
-        </div>
-        <footer>
+      <DirectoryMenu label="笔记本目录操作">
+        <button disabled={working || !!library.pending.length} on:click={() => newNote(true)}
+          >模板新建</button
+        >
+        <button
+          disabled={working || !selected || !!library.pending.length}
+          on:click={() => run(importNotes)}>导入 Markdown</button
+        >
+        <label
+          >笔记排序<select aria-label="笔记排序" bind:value={sort}
+            ><option value="manual">手动排序</option><option value="recent">最近修改</option
+            ></select
+          ></label
+        >
+        <button
+          on:click={() => {
+            quick = null;
+            collapsed = folders.map((f) => f.id);
+          }}>全部收起</button
+        >
+        <button
+          disabled={working}
+          on:click={() =>
+            run(async () => {
+              library = await notebookApi.refresh(library!.root);
+            })}>刷新</button
+        >
+        <hr />
+        <button disabled={working} on:click={() => run(() => openLibrary(false))}>切换笔记库</button
+        >
+        <button disabled={working} on:click={() => run(() => openLibrary(true))}
+          >创建另一个笔记库</button
+        >
+      </DirectoryMenu>
+    {/if}
+  </div>
+  <nav class="side-content notebook-tree" aria-label="笔记本与章节">
+    {#if linkMode}<p class="side-hint">选择要链接的笔记</p>{/if}
+    {#if trashVisible}
+      {#each library.trash as trash}
+        <article class="trash-row">
+          <strong>{trash.items[0]?.name}</strong><small>{trash.originalPath}</small>
           <button
-            on:click={() => {
-              trashVisible = !trashVisible;
-              listVisible = true;
-            }}><Trash2 size={14} />回收站 ({library.trash.length})</button
-          ><button disabled={working} on:click={() => run(() => openLibrary(false))}
-            ><FolderOpen size={14} />切换笔记库</button
-          ><button disabled={working} on:click={() => run(() => openLibrary(true))}
-            >创建另一个笔记库</button
+            disabled={working}
+            on:click={() => run(() => structure(trash.items[0], 'restore', '', '', trash.id))}
+            >恢复原位置</button
           >
-        </footer>
-      </nav>{/if}
-    {#if listVisible}<section class="notebook-list" aria-label="笔记列表">
-        <header>
-          <strong
-            >{linkMode
-              ? '选择要链接的笔记'
-              : trashVisible
-                ? '回收站'
-                : chosen?.name || '所有笔记'}</strong
-          ><button
-            disabled={working || !selected || !!library.pending.length}
-            aria-label="新建笔记"
-            on:click={newNote}><Plus size={18} /></button
+          <button
+            on:click={() =>
+              (form = {
+                kind: 'restore',
+                item: trash.items[0],
+                name: trash.items[0].name,
+                parent: trash.items[0].parent,
+                trashId: trash.id,
+              })}>恢复到…</button
           >
-        </header>
-        {#if library.pending.length}<div class="notebook-warning">
-            存在未完成的文件操作，自动保存已暂停。{#each library.pending as operation}<button
-                disabled={working}
-                on:click={() => run(() => recover(operation))}>恢复操作</button
-              >{/each}
-          </div>{/if}
-        {#if linkMode}<button on:click={() => (linkMode = false)}>取消插入链接</button>{/if}
-        {#if trashVisible}
-          {#each library.trash as trash}<article class="notebook-card">
-              <strong>{trash.items[0]?.name}</strong><small>{trash.originalPath}</small><button
-                disabled={working}
-                on:click={() => run(() => structure(trash.items[0], 'restore', '', '', trash.id))}
-                >恢复原位置</button
-              ><button
-                on:click={() =>
-                  (form = {
-                    kind: 'restore',
-                    item: trash.items[0],
-                    name: trash.items[0].name,
-                    parent: trash.items[0].parent,
-                    template: false,
-                    trashId: trash.id,
-                  })}>恢复到…</button
-              >
-            </article>{/each}
-          {#if !library.trash.length}<p class="notebook-hint">回收站为空</p>{/if}
-        {:else}
-          <div class="notebook-search">
-            <Search size={15} /><input
-              aria-label="搜索笔记"
-              placeholder="搜索标题和正文"
-              bind:value={query}
-            />
-          </div>
-          <div class="notebook-list-options">
-            <select aria-label="搜索范围" bind:value={scope}
-              ><option value="library">整个笔记库</option><option value="book">当前笔记本</option
-              ></select
-            ><select aria-label="笔记排序" bind:value={sort}
-              ><option value="manual">手动排序</option><option value="recent">最近修改</option
-              ></select
-            >
-          </div>
-          <div class="notebook-list-actions">
+        </article>
+      {:else}<p class="side-hint">回收站为空</p>{/each}
+    {:else if browsing}
+      {#if searching}<p class="side-hint">正在搜索…</p>{/if}
+      {#if skipped}<p class="side-hint" role="status">
+          有 {skipped} 篇笔记无法读取正文，仅匹配标题
+        </p>{/if}
+      {#each visibleResults as result (result.item.id)}
+        <button
+          class="note-result"
+          disabled={working}
+          on:click={() => chooseNote(result.item, result.hit)}
+        >
+          <strong>{result.item.name}</strong><small>{result.item.path}</small>
+          <span
+            >{result.hit?.snippet || library.summaries[result.item.id]?.excerpt || '空白笔记'}</span
+          >
+        </button>
+      {:else}{#if !searching}<p class="side-hint">
+            {recentVisible ? '还没有打开过笔记' : '没有找到匹配的笔记'}
+          </p>{/if}{/each}
+    {:else}
+      {#each rows as row (row.item.id)}
+        {@const item = row.item}
+        {@const isNote = item.kind === 'note'}
+        {@const expanded = !collapsed.includes(item.id)}
+        {@const active =
+          isNote && pathKey(activePath) === pathKey(absolute(library.root, item.path))}
+        <!-- svelte-ignore a11y_no_static_element_interactions -->
+        <div
+          class="tree-item"
+          class:book-row={item.kind === 'notebook'}
+          class:note-row={isNote}
+          class:selected={active}
+          class:target={item.id === selected}
+          style:--level={row.depth}
+          draggable={!working && (!isNote || sort === 'manual')}
+          on:dragstart={() => (dragId = item.id)}
+          on:dragend={() => (dragId = '')}
+          on:dragover|preventDefault
+          on:drop|preventDefault|stopPropagation={() => run(() => drop(item))}
+        >
+          <button
+            class="tree-row"
+            title={item.path}
+            disabled={working}
+            aria-current={active ? 'page' : undefined}
+            aria-expanded={isNote ? undefined : expanded}
+            on:click={() => (isNote ? chooseNote(item) : selectFolder(item.id))}
+          >
+            {#if isNote}<FileText size={15} />
+            {:else}
+              {#if expanded}<ChevronDown size={14} />{:else}<ChevronRight size={14} />{/if}
+              {#if item.kind === 'notebook'}<Book
+                  size={17}
+                  color={item.color}
+                />{:else if expanded}<FolderOpen size={16} />{:else}<Folder size={16} />{/if}
+            {/if}
+            <span class="truncate">{item.name}</span>
+          </button>
+          {#if !isNote}
             <button
-              disabled={working || !selected || !!library.pending.length}
-              on:click={() => run(importNotes)}>导入 Markdown</button
-            ><button
-              disabled={working}
-              on:click={() =>
-                run(async () => {
-                  library = await notebookApi.refresh(library!.root);
-                })}>刷新</button
+              class="nav-icon quick-plus"
+              disabled={working || !!library.pending.length}
+              aria-label={`在 ${item.name} 新建笔记`}
+              title={`在 ${item.path} 新建笔记`}
+              on:click={() => newForm('note', item.id)}><Plus size={15} /></button
             >
-          </div>
-          {#if searching}<small class="notebook-hint">正在搜索…</small>{/if}
-          <div class="notebook-cards">
-            {#each query.trim() ? results : (linkMode ? library.items.filter((i) => i.kind === 'note') : notes).map( (item) => ({ item, hit: undefined }) ) as result (result.item.id)}
-              {@const note = result.item}
-              <!-- svelte-ignore a11y_no_static_element_interactions -->
-              <article
-                class="notebook-card"
-                class:active={pathKey(activePath) === pathKey(absolute(library.root, note.path))}
-                draggable={!working && sort === 'manual'}
-                on:dragstart={() => (dragId = note.id)}
-                on:dragover|preventDefault
-                on:drop|preventDefault|stopPropagation={() => run(() => drop(note))}
-              >
-                <button
-                  class="notebook-card-body"
-                  disabled={working}
-                  on:click={() => {
-                    if (linkMode) {
-                      onlink(note);
-                      linkMode = false;
-                    } else
-                      void run(() =>
-                        result.hit ? onhit(result.hit) : onopen(absolute(library!.root, note.path)),
-                      );
-                  }}
-                  ><strong><FileText size={14} />{note.name}</strong>
-                  <p>
-                    {result.hit?.snippet ||
-                      library.summaries[note.id]?.excerpt ||
-                      '空白笔记，开始写下你的理解…'}
-                  </p>
-                  <small
-                    >{query
-                      ? note.path
-                      : new Date(
-                          library.summaries[note.id]?.updatedAt || Date.now(),
-                        ).toLocaleDateString('zh-CN')}</small
-                  ></button
-                >
-                <details class="notebook-menu">
-                  <summary aria-label={`管理 ${note.name}`}>⋯</summary>
-                  <div>
-                    <button on:click={() => moveForm(note)}>重命名或移动</button><button
-                      on:click={() => run(() => reorder(note, -1))}>上移</button
-                    ><button on:click={() => run(() => reorder(note, 1))}>下移</button><button
-                      on:click={() => run(() => structure(note, 'trash'))}>移入回收站</button
-                    >
-                  </div>
-                </details>
-              </article>
-            {/each}
-            {#if !query && !notes.length && !linkMode}<p class="notebook-hint">
-                在这里新建知识点笔记，或导入已有 Markdown。
-              </p>{/if}
-            {#if query && !searching && !results.length}<p class="notebook-hint">
-                没有找到匹配的笔记
-              </p>{/if}
-          </div>
+          {/if}
+          <DirectoryMenu label={`管理 ${item.name}`}>
+            {#if item.kind === 'notebook'}
+              <button on:click={() => newForm('chapter', item.id)}>新建章节</button>
+            {/if}
+            <button on:click={() => moveForm(item)}
+              >{item.kind === 'notebook' ? '重命名' : '重命名或移动'}</button
+            >
+            {#if !isNote || sort === 'manual'}
+              <button on:click={() => run(() => reorder(item, -1))}>上移</button>
+              <button on:click={() => run(() => reorder(item, 1))}>下移</button>
+            {/if}
+            {#if item.kind === 'notebook'}
+              <div class="notebook-colors">
+                {#each colors as color}
+                  <button
+                    style:background={color}
+                    aria-label={`颜色 ${color}`}
+                    aria-pressed={color === item.color}
+                    on:click={() =>
+                      run(async () => {
+                        library = await notebookApi.style(library!, [item.id], color);
+                      })}
+                  ></button>
+                {/each}
+              </div>
+            {/if}
+            <button class="danger-text" on:click={() => run(() => structure(item, 'trash'))}
+              >移入回收站</button
+            >
+          </DirectoryMenu>
+        </div>
+        {#if quick && quick.parent === item.id}
+          <QuickCreate
+            kind={quick.kind}
+            bind:name={quick.name}
+            template={quick.template}
+            location={quickLocation}
+            busy={working}
+            error={quickError}
+            oncreate={createQuick}
+            oncancel={() => (quick = null)}
+          />
         {/if}
-        {#if status}<div class="notebook-notice" role="status">
-            <button aria-label="关闭笔记提示" on:click={() => (status = '')}>×</button>{status}
-          </div>{/if}
-        {#if library.warnings.length}<details class="notebook-warning">
-            <summary>有 {library.warnings.length} 项读取提示</summary>{library.warnings.join('\n')}
-          </details>{/if}
-      </section>{/if}
-  {/if}
-</section>
+      {/each}
+      {#if quick && !quick.parent}
+        <QuickCreate
+          kind={quick.kind}
+          bind:name={quick.name}
+          template={quick.template}
+          location={quickLocation}
+          busy={working}
+          error={quickError}
+          oncreate={createQuick}
+          oncancel={() => (quick = null)}
+        />
+      {:else if !books.length}<p class="side-hint">
+          点「新建」直接写笔记，或点「＋」先建一个笔记本。
+        </p>{/if}
+    {/if}
+  </nav>
+  {#if status}<div class="notebook-notice" role="status">
+      <button aria-label="关闭笔记提示" on:click={() => (status = '')}>×</button>{status}
+    </div>{/if}
+  {#if library.warnings.length}<details class="notebook-warning">
+      <summary>有 {library.warnings.length} 项读取提示</summary>{library.warnings.join('\n')}
+    </details>{/if}
+  <div class="side-footer">
+    <button
+      on:click={() => {
+        const show = !recentVisible;
+        resetView();
+        recentVisible = show;
+      }}><History size={15} />最近打开</button
+    >
+    <button
+      on:click={() => {
+        const show = !trashVisible;
+        resetView();
+        trashVisible = show;
+      }}><Trash2 size={15} />回收站 ({library.trash.length})</button
+    >
+  </div>
+{/if}
 {#if form}<div class="feature-overlay">
     <div
       class="feature-dialog settings-dialog"
@@ -710,8 +887,6 @@
                   value={folder.id}>{folder.path}</option
                 >{/each}</select
             ></label
-          >{/if}{#if form.kind === 'note'}<label class="notebook-template"
-            ><input type="checkbox" bind:checked={form.template} />使用知识点笔记模板</label
           >{/if}
         <footer>
           <button type="button" on:click={() => (form = null)}>取消</button><button

@@ -46,17 +46,39 @@ try {
       true,
     );
   });
+  await check('insert menu follows editor mode and closes with Escape or outside click', async () => {
+    const trigger = page.getByLabel('插入', { exact: true });
+    await page.getByRole('button', { name: '阅读', exact: true }).click();
+    await expect(trigger).toHaveCount(0);
+    await page.getByRole('button', { name: '分栏', exact: true }).click();
+    await trigger.click();
+    const actions = page.locator('.document-meta .directory-actions button');
+    await expect(actions).toHaveText(['网页链接', '图片', '表格']);
+    await page.keyboard.press('Escape');
+    await expect(trigger).toBeFocused();
+    await expect(actions.first()).toBeHidden();
+    await trigger.press('Enter');
+    await expect(actions.first()).toBeVisible();
+    await page.locator('.cm-content').click();
+    await expect(actions.first()).toBeHidden();
+    await page.getByRole('button', { name: '编辑', exact: true }).click();
+    await page.locator('.cm-content').press('Control+End');
+  });
   await check('link and table are undoable transactions', async () => {
+    await page.getByLabel('插入', { exact: true }).click();
     await page.getByRole('button', { name: '表格', exact: true }).click();
     await page.getByRole('button', { name: '确定', exact: true }).click();
     await expect(page.locator('.cm-content')).toContainText('| 列 1');
     await page.keyboard.press('Control+z');
     await expect(page.locator('.cm-content')).not.toContainText('| 列 1');
-    await page.getByRole('button', { name: '链接', exact: true }).click();
+    await page.getByLabel('插入', { exact: true }).click();
+    await page.getByRole('button', { name: '网页链接', exact: true }).click();
     await page.getByLabel('链接文字', { exact: true }).fill('插入链接');
     await page.getByLabel('链接地址', { exact: true }).fill('https://example.com');
     await page.getByRole('button', { name: '确定', exact: true }).click();
     await expect(page.locator('.cm-content')).toContainText('[插入链接](<https://example.com>)');
+    await page.keyboard.press('Control+z');
+    await expect(page.locator('.cm-content')).not.toContainText('[插入链接]');
   });
   await check('outline filter and reading preferences', async () => {
     await page.getByRole('button', { name: '大纲', exact: true }).click();

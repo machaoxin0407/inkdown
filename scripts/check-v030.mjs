@@ -39,7 +39,7 @@ try {
     await expect(task).not.toBeChecked();await task.click();await expect(task).toBeChecked();
     await page.keyboard.press('Control+z');await expect(task).not.toBeChecked();
     await page.keyboard.press('Control+y');await expect(task).toBeChecked();
-    await page.getByRole('button',{name:'编辑',exact:true}).click();await expect(page.locator('.cm-content')).toContainText('- [x] first');
+    await page.getByRole('button',{name:'分栏',exact:true}).click();await expect(page.locator('.cm-content')).toContainText('- [x] first');
   });
   await check('pending input flushes into its owner when changing tabs and history restores navigation',async()=>{
     await page.locator('.cm-content').fill('# History A\n\nlast input');
@@ -55,10 +55,10 @@ try {
     await page.getByRole('button',{name:'Destination',exact:true}).click();await expect.poll(()=>page.locator('.preview-scroll').evaluate((e)=>e.scrollTop)).toBeGreaterThan(500);
     await page.getByRole('button',{name:'后退',exact:true}).click();await expect.poll(()=>page.locator('.preview-scroll').evaluate((e)=>e.scrollTop)).toBeLessThan(10);
     await page.getByRole('button',{name:'前进',exact:true}).click();await expect.poll(()=>page.locator('.preview-scroll').evaluate((e)=>e.scrollTop)).toBeGreaterThan(500);
-    await page.getByRole('button',{name:'编辑',exact:true}).click();
+    await page.getByRole('button',{name:'分栏',exact:true}).click();
   });
   if(!native) await check('large documents default to manual preview and cancellation releases the next document',async()=>{
-    await page.locator('.cm-content').fill('# Huge\n\n- [x] first\n\nold preview');await page.getByRole('button',{name:'阅读',exact:true}).click();await expect(page.locator('.prose input[data-task-offset]').first()).toBeChecked();await page.getByRole('button',{name:'编辑',exact:true}).click();
+    await page.locator('.cm-content').fill('# Huge\n\n- [x] first\n\nold preview');await page.getByRole('button',{name:'阅读',exact:true}).click();await expect(page.locator('.prose input[data-task-offset]').first()).toBeChecked();await page.getByRole('button',{name:'分栏',exact:true}).click();
     const source='# Huge\n\n- [x] first\n\n'+('a'.repeat(200)+'\n\n').repeat(26000);
     await page.locator('.cm-content').waitFor();
     await page.evaluate(async(source)=>{ const {liveEditors}=await import('/src/lib/document-state.ts');const view=[...liveEditors.values()][0];view.dispatch({changes:{from:0,to:view.state.doc.length,insert:source}}); },source);await expect(page.locator('.large-document-bar')).toContainText('手动预览');
@@ -72,11 +72,11 @@ try {
     const workspace=join(root,'workspace');await mkdir(workspace);
     const a=join(workspace,'A.md'),b=join(workspace,'B.md'),c=join(workspace,'C.md'),d=join(workspace,'D.md');
     await writeFile(a,'# Native A\n\nsearch target');await writeFile(b,'# Native B\n\n[link](A.md)');await writeFile(c,'# Native C\n\n[link](A.md)');await writeFile(d,'# Native D\n\n[link](A.md)');
-    async function pick(value,key='Control+o') { await expect(page.locator('.open-folder')).toBeEnabled();await page.evaluate((v)=>window.__picks.push(v),value);await page.keyboard.press(key); }
+    async function pick(value,key='Control+o') { await expect(page.locator('.toolbar [aria-label=快速打开]')).toBeEnabled();await page.evaluate((v)=>window.__picks.push(v),value);await page.keyboard.press(key); }
     // Discard temporary unnamed documents before switching workspaces.
-    for(let n=0;n<3;n++) { await page.getByRole('button',{name:'关闭 未命名.md',exact:true}).first().click();await page.waitForFunction(()=>document.querySelector('.modal') || !document.querySelector('.open-folder').disabled);const discard=page.getByRole('button',{name:'放弃修改',exact:true});if(await discard.count()) await discard.click();await expect(page.locator('.open-folder')).toBeEnabled(); }
+    for(let n=0;n<3;n++) { await page.getByRole('button',{name:'关闭 未命名.md',exact:true}).first().click();await page.waitForFunction(()=>document.querySelector('.modal') || !document.querySelector('.save-button').disabled);const discard=page.getByRole('button',{name:'放弃修改',exact:true});if(await discard.count()) await discard.click();await expect(page.locator('.save-button')).toBeEnabled(); }
     await pick(workspace,'Control+Shift+o');await expect(page.locator('.tree-row')).toHaveCount(4);
-    await pick([a]);await expect(page.locator('.prose h1')).toHaveText('Native A');
+    await pick([a]);await expect(page.locator('.prose h1')).toHaveText('Native A');await expect(page.locator('.tabbar')).toHaveCount(0);
     await check('workspace search refreshes unsaved edits and result offsets remain current',async()=>{
       await page.keyboard.press('Control+Shift+f');await page.getByRole('textbox',{name:'搜索工作区正文'}).fill('target');
       await expect(page.locator('.workspace-hit')).toHaveCount(1);
@@ -84,24 +84,26 @@ try {
       await query.dispatchEvent('compositionstart');await query.fill('Native');await page.waitForTimeout(400);await expect(page.locator('.workspace-hit')).toHaveCount(0);
       await query.dispatchEvent('compositionend');await expect(page.locator('.workspace-hit')).toHaveCount(4);
       await query.fill('target');await expect(page.locator('.workspace-hit')).toHaveCount(1);
-      await page.getByRole('button',{name:'编辑',exact:true}).click();await page.locator('.cm-content').fill('# Native A\n\ninserted\n\nnew target');
+      await page.getByRole('button',{name:'分栏',exact:true}).click();await page.locator('.cm-content').fill('# Native A\n\ninserted\n\nnew target');
       await expect(page.locator('.workspace-hit')).toContainText(':5');
-      await page.locator('.workspace-hit').click();await expect(page.locator('.open-folder')).toBeEnabled();await expect(page.locator('.cm-selectionBackground')).not.toHaveCount(0);
+      await page.locator('.workspace-hit').click();await expect(page.locator('.save-button')).toBeEnabled();await expect(page.locator('.cm-selectionBackground')).not.toHaveCount(0);
       await page.keyboard.press('Control+s');await expect.poll(()=>readFile(a,'utf8')).toContain('new target');
       await expect(page.locator('.workspace-hit')).toHaveCount(1);
       await page.evaluate(()=>window.__failSearch=true);await query.fill('unavailable');await expect(page.locator('.workspace-search')).toContainText('injected search failure');await expect(page.locator('.workspace-hit')).toHaveCount(0);
       await page.evaluate(()=>window.__failSearch=false);await query.fill('target');await expect(page.locator('.workspace-hit')).toHaveCount(1);
       // Prevent the watcher from refreshing the hit first: exercise click-time verification.
       await page.evaluate(()=>window.__TAURI_INTERNALS__.invoke('watch_paths',{workspace:'',paths:[],generation:9999}));
-      await writeFile(a,'# Native A\n\nmoved\n\n\n\nnew target');await page.locator('.workspace-hit').click();await expect(page.locator('.open-folder')).toBeEnabled();await expect(page.locator('.cm-activeLine')).toContainText('new target');
+      await writeFile(a,'# Native A\n\nmoved\n\n\n\nnew target');await page.locator('.workspace-hit').click();await expect(page.locator('.save-button')).toBeEnabled();await expect(page.locator('.cm-activeLine')).toContainText('new target');
       await expect(page.locator('.workspace-hit')).toHaveCount(1);
-      await writeFile(a,'# Native A\n\nno match remains');await page.locator('.workspace-hit').click();await expect(page.locator('.open-folder')).toBeEnabled();await expect(page.locator('.toast')).toContainText('匹配已变化');await expect(page.locator('.cm-selectionBackground')).toHaveCount(0);
+      await writeFile(a,'# Native A\n\nno match remains');await page.locator('.workspace-hit').click();await expect(page.locator('.save-button')).toBeEnabled();await expect(page.locator('.toast')).toContainText('匹配已变化');await expect(page.locator('.cm-selectionBackground')).toHaveCount(0);
       await page.locator('.cm-content').fill('# Native A\n\ninserted\n\nnew target');await page.keyboard.press('Control+s');await expect.poll(()=>readFile(a,'utf8')).toContain('new target');
+      // The file can change before the save finishes clearing its draft and releases shortcuts.
+      await expect(page.locator('.save-button')).toBeEnabled();
 
     });
     await check('closed file reopens from disk without resurrecting discarded text',async()=>{
       await page.locator('.cm-content').fill('# discarded');await page.keyboard.press('Control+w');await page.getByRole('button',{name:'放弃修改',exact:true}).click();
-      await expect(page.getByRole('tab',{name:/^A\.md/})).toHaveCount(0);await expect(page.locator('.open-folder')).toBeEnabled();
+      await expect(page.locator('.empty-main')).toBeVisible();await expect(page.locator('.toolbar [aria-label=快速打开]')).toBeEnabled();
       await page.keyboard.press('Control+Shift+t');await expect(page.locator('.cm-content')).toContainText('new target');await expect(page.locator('.cm-content')).not.toContainText('discarded');
     });
     await check('external conflict comparison preserves dirty edits and supports cancel',async()=>{
@@ -112,7 +114,7 @@ try {
       await page.keyboard.press('Control+s');await page.getByRole('button',{name:'覆盖磁盘版本',exact:true}).click();await expect.poll(()=>readFile(a,'utf8')).toBe('# Local edits');
     });
     await check('rename previews links, preserves dirty buffers and retries partial failures',async()=>{
-      await pick([b]);await page.getByRole('button',{name:'编辑',exact:true}).click();await page.locator('.cm-content').fill('# Native B\n\n[link](A.md)\n\nunsaved');
+      await pick([b]);await page.getByRole('button',{name:'分栏',exact:true}).click();await page.locator('.cm-content').fill('# Native B\n\n[link](A.md)\n\nunsaved');
       await page.getByRole('button',{name:'文件',exact:true}).click();await page.getByRole('tab',{name:'A.md',exact:true}).click();
       await chmod(d,0o444);
       const item=page.locator('.tree-item').filter({has:page.getByRole('button',{name:'A.md',exact:true})});
@@ -124,9 +126,12 @@ try {
       await page.getByRole('button',{name:'关闭重命名预览',exact:true}).click();await page.getByRole('tab',{name:/^B\.md/}).click();await expect(page.locator('.cm-content')).toContainText('(new.md)');await page.keyboard.press('Control+s');
     });
     await check('PDF preflight, cancel cleanup, options and native export reuse one snapshot',async()=>{
+      await expect(page.locator('.save-button')).toBeEnabled();
+      await expect.poll(()=>readFile(b,'utf8')).toContain('(new.md)');
       await page.locator('.cm-content').fill('# PDF snapshot\n\n![missing](missing.png)\n\n$$\\invalidcommand{x}$$\n\n```mermaid\nflowchart LR\n A-->B\n```');
       await page.keyboard.press('Control+Shift+p');await expect(page.locator('.pdf-issues')).toContainText('2 个资源问题');await expect(page.locator('.pdf-preview-document h1')).toHaveText('PDF snapshot');
       await page.getByRole('button',{name:'返回修复',exact:true}).click();await expect(page.locator('.pdf-export-root')).toHaveCount(0);
+      await expect(page.locator('.save-button')).toBeEnabled();
       await page.keyboard.press('Control+Shift+p');await page.getByLabel(/^纸张/).selectOption('Letter');await page.getByLabel('横向',{exact:true}).check();
       await page.screenshot({path:join(root,'pdf-preview.png')});
       const output=join(root,'preview.pdf');await page.evaluate((path)=>window.__picks.push(path),output);await page.getByRole('button',{name:'仍然导出',exact:true}).click();
@@ -142,6 +147,31 @@ try {
       const calls=await page.evaluate(()=>window.__watchCalls);await page.evaluate(()=>window.__failWatch=false);await page.waitForFunction((calls)=>window.__watchCalls>calls,calls,{timeout:45000});
       await writeFile(join(workspace,'recovered.md'),'# recovered');await expect(page.getByRole('button',{name:'recovered.md',exact:true})).toBeVisible({timeout:10000});
       await page.getByRole('tab',{name:/^B\.md/}).click();await expect(page.locator('.cm-content')).toContainText('PDF snapshot');await expect(page.locator('.external-banner')).toBeVisible();
+    });
+    await check('single file rail creates nested documents, follows breadcrumbs and searches filenames', async()=>{
+      await page.getByLabel('文件目录操作').click();
+      await page.getByRole('button',{name:'新建文件夹',exact:true}).click();
+      const input=page.locator('.notebook-quick-create input');
+      await expect(input).toBeFocused();await input.fill('课程讲义');await input.press('Enter');
+      await page.getByRole('button',{name:'在 课程讲义 新建文档',exact:true}).click();
+      await expect(input).toBeFocused();await input.fill('第一课');await input.press('Enter');
+      await expect(page.locator('.breadcrumb')).toContainText('第一课.md');
+      await expect(page.locator('.editor-panel')).toBeVisible();
+      await expect(page.locator('.preview-panel')).toBeHidden();
+      await expect(page.locator('.cm-content')).toBeFocused();
+      await page.locator('.cm-content').fill('# 课堂摘录');
+      await page.keyboard.press('Control+s');
+      await expect.poll(()=>readFile(join(workspace,'课程讲义','第一课.md'),'utf8')).toBe('# 课堂摘录');
+      await page.locator('.tree-item').getByRole('button',{name:'课程讲义',exact:true}).click();
+      await expect(page.locator('.tree-item.selected')).toHaveCount(0);
+      await page.locator('.breadcrumb').getByText('课程讲义').click();
+      await expect(page.locator('.tree-item.selected')).toContainText('第一课');
+      await page.getByRole('textbox',{name:'搜索工作区正文'}).fill('第一课');
+      await expect(page.locator('.workspace-search .note-result')).toContainText('第一课.md');
+      await page.getByLabel('清空搜索').click();
+      await page.getByRole('button',{name:'阅读',exact:true}).click();
+      await expect(page.locator('.prose h1')).toHaveText('课堂摘录');
+      await page.screenshot({path:join(root,'files.png'),scale:'css'});
     });
   }
   await page.screenshot({path:join(root,'final.png')});

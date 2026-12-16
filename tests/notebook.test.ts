@@ -4,11 +4,83 @@ import {
   relocateContent,
   relativePath,
   NoteAutosave,
+  notebookApi,
+  prepareImport,
+  structureEdits,
+  type LibraryItem,
+  type NotebookLibrary,
 } from '../src/lib/notebook';
-import type { Tab } from '../src/lib/types';
+import { api } from '../src/lib/api';
+import { localReference, type Tab } from '../src/lib/types';
 import { captureInsertion, changeDocument, documentStates } from '../src/lib/document-state';
 
 describe('portable notebook links', () => {
+  afterEach(() => vi.restoreAllMocks());
+  const library: NotebookLibrary = {
+    root: 'C:/库',
+    revision: '1',
+    items: [],
+    trash: [],
+    summaries: {},
+    pending: [],
+    warnings: [],
+  };
+  const document = (path: string, content: string) => ({
+    path,
+    content,
+    bom: false,
+    fingerprint: '1',
+    newline: 'LF' as const,
+  });
+  it('does not redirect live links when restoring a trashed namesake under another name', async () => {
+    const note = (id: string, name: string): LibraryItem => ({
+      id,
+      name,
+      path: 'Book/' + name + '.md',
+      parent: 'book',
+      kind: 'note',
+      order: 0,
+      color: '',
+    });
+    const items = [note('new', 'A'), note('index', 'B')];
+    vi.spyOn(api, 'read').mockImplementation(async (path) =>
+      document(path, path.includes('trash') ? '[self](A.md)' : '[new](A.md)'),
+    );
+    const edits = await structureEdits(
+      { ...library, items },
+      {
+        action: 'restore',
+        id: 'restore',
+        revision: '1',
+        moves: [{ oldPath: '.inkdown/trash/old/A.md', newPath: 'Book/A2.md' }],
+        mappings: [{ oldPath: 'Book/A.md', newPath: 'Book/A2.md' }],
+        next: { items: [...items, note('old', 'A2')], trash: [] },
+      },
+    );
+    expect(edits).toMatchObject([{ path: 'Book/A2.md', content: '[self](A2.md)' }]);
+  });
+  it('opens local links with parameters without treating escaped delimiters as parameters', () => {
+    expect(localReference('C:/book/b.md', 'a%23b.md?x=1#intro')).toBe('C:/book/a#b.md');
+  });
+  it.each([
+    '[![图][图源]](https://example.com)\n\n[图源]: a.png#detail',
+    '> ![图][图源]\n>\n> [图源]: a.png#detail',
+  ])('imports nested reference images and retains fragments in %s', async (content) => {
+    const probe = vi.spyOn(notebookApi, 'probeImage').mockResolvedValue({ fingerprint: 'ok' });
+    const source = 'C:/资料/说明.md';
+    const { prepared, warnings } = await prepareImport(library, {
+      id: 'import',
+      parent: 'book',
+      revision: '1',
+      warnings: [],
+      files: [
+        { id: 'note', source, destination: 'Book/说明.md', document: document(source, content) },
+      ],
+    });
+    expect(probe).toHaveBeenCalledWith('C:/资料/a.png');
+    expect(warnings).toEqual([]);
+    expect(prepared[0].content).toBe(content.replace('a.png', '../assets/note/image-1.png'));
+  });
   it('relocates outgoing pictures and incoming links without touching code or prose', () => {
     const source =
       '# 理解\n\n![图](../assets/pic.png "图")\n[相关](<../Book B/Other.md#概念>)\n`[例](A.md)`\n```md\n![图](../assets/pic.png)\n```\n';
@@ -75,6 +147,79 @@ describe('note autosave ownership and serialization', () => {
     edit: true,
     external: false,
     revision: 0,
+  });
+  it('waits for the owning save when undo makes a note look clean before close', async () => {
+    const note = { ...tab('a', 'B'), saved: 'A' };
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const queue = new NoteAutosave(async () => {
+      const snapshot = note.content;
+      await gate;
+      note.saved = snapshot;
+      return true;
+    });
+    void queue.flush('a');
+    await Promise.resolve();
+    note.content = 'A';
+    queue.track(note);
+    await queue.waitFor('b');
+    const closing = queue.waitFor('a').then(() => note.content !== note.saved);
+    await Promise.resolve();
+    release();
+    expect(await closing).toBe(true);
+    queue.dispose();
+  });
+  it('cancels an automatic save already queued behind another write', async () => {
+    const save = vi.fn(async () => true),
+      a = new NoteAutosave(save);
+    let release!: (ok: boolean) => void;
+    const manual = a.serial('a', () => new Promise<boolean>((r) => (release = r)));
+    await Promise.resolve();
+    const pending = a.flush('a');
+    a.cancel('a');
+    release(true);
+    await manual;
+    await pending;
+    expect(save).not.toHaveBeenCalled();
+    a.dispose();
+  });
+  it('handles rejected saves without an unhandled rejection and allows explicit retry', async () => {
+    const save = vi.fn().mockRejectedValueOnce(Error('I/O')).mockResolvedValue(true),
+      a = new NoteAutosave(save);
+    expect(await a.flush('a')).toBe(false);
+    expect(a.blocked.has('a')).toBe(true);
+    a.resume('a');
+    expect(await a.flush('a')).toBe(true);
+    a.dispose();
+  });
+  it('reschedules the same content after a paused flush or cancellation', async () => {
+    vi.useFakeTimers();
+    const save = vi.fn(async () => true),
+      a = new NoteAutosave(save),
+      note = tab('a', 'unchanged');
+    a.track(note);
+    a.paused = true;
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(save).not.toHaveBeenCalled();
+    a.paused = false;
+    a.track(note);
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(save).toHaveBeenCalledOnce();
+    a.cancel('a');
+    a.track(note);
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(save).toHaveBeenCalledTimes(2);
+    a.dispose();
+  });
+  it('does not run queued automatic work after disposal', async () => {
+    const save = vi.fn(async () => true),
+      a = new NoteAutosave(save);
+    const p = a.flush('a');
+    a.dispose();
+    await p;
+    expect(save).not.toHaveBeenCalled();
   });
   it('saves each owning note after idle, not the active note', async () => {
     vi.useFakeTimers();

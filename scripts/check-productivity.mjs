@@ -97,8 +97,8 @@ async function open(path) {
   await expect(page.locator('.open-folder')).toBeEnabled();
   await page.keyboard.press('Control+o');
   await expect(
-    page.getByRole('tab', { name: path.split(/[\\/]/).pop(), exact: true }),
-  ).toBeVisible();
+    page.locator('.breadcrumb strong'),
+  ).toHaveText(path.split(/[\\/]/).pop());
 }
 try {
   await launch([file]);
@@ -297,7 +297,7 @@ try {
   for (let i = 0; i < 3 && (await page.locator('html').getAttribute('data-theme')) !== 'dark'; i++)
     await page.getByRole('button', { name: '切换主题', exact: true }).click();
   await page.setViewportSize({ width: 760, height: 650 });
-  await expect(page.locator('.open-folder')).toBeEnabled();
+  await expect(page.locator('.sidebar')).toBeHidden();
   await page.keyboard.press('Control+p');
   await page.getByRole('textbox', { name: '搜索文件名或路径' }).fill('另一份');
   await expect(page.locator('.quick-result')).toHaveCount(2);

@@ -158,7 +158,7 @@ async function enhanceContent(
   async function loadImage(el: HTMLElement) {
     if (!valid() || !desktop || !path || el.dataset.enhanced) return;
     try {
-      const src = await imageSource(path, decodeURIComponent(el.dataset.image!.split('#')[0]));
+      const src = await imageSource(path, decodeURIComponent(el.dataset.image!.split(/[?#]/)[0]));
       if (!valid()) {
         delete el.dataset.enhanced;
         return;

@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 use std::{
     collections::HashMap,
     fs,
-    io::Write,
+    io::{Read, Write},
     path::{Component, Path, PathBuf},
     sync::Mutex,
     time::{SystemTime, UNIX_EPOCH},
@@ -90,6 +90,7 @@ struct Journal {
 }
 #[derive(Serialize)]
 pub struct Outcome {
+    pub removed: Vec<String>,
     pub mappings: Vec<Move>,
     pub documents: Vec<Document>,
     pub complete: bool,
@@ -359,8 +360,53 @@ fn scan(root: &Path, m: &mut Manifest) -> Result<(), String> {
     m.items.retain(|i| root.join(&i.path).exists());
     walk(root, root, "", 0, m)
 }
+const SUMMARY_BYTES: u64 = 8192;
+fn excerpt(reader: impl Read, length: u64) -> Result<String, String> {
+    let mut bytes = Vec::new();
+    reader
+        .take(SUMMARY_BYTES)
+        .read_to_end(&mut bytes)
+        .map_err(err)?;
+    let bytes = bytes.strip_prefix(&[239, 187, 191]).unwrap_or(&bytes);
+    let text = match std::str::from_utf8(bytes) {
+        Ok(text) => text,
+        Err(e) if e.error_len().is_none() && length > SUMMARY_BYTES => {
+            std::str::from_utf8(&bytes[..e.valid_up_to()]).map_err(err)?
+        }
+        Err(_) => return Err("笔记摘要不是有效 UTF-8，请检查文件编码".into()),
+    };
+    Ok(text
+        .lines()
+        .filter(|l| !l.trim().is_empty())
+        .take(4)
+        .collect::<Vec<_>>()
+        .join(" ")
+        .chars()
+        .take(120)
+        .collect())
+}
+fn note_summary(path: &Path) -> Result<Summary, String> {
+    if !crate::markdown(path) {
+        return Err("不支持此笔记文件类型".into());
+    }
+    let file = fs::File::open(path).map_err(err)?;
+    let metadata = file.metadata().map_err(err)?;
+    if metadata.len() > 32 * 1024 * 1024 {
+        return Err("文件超过 32 MB，请拆分后打开。".into());
+    }
+    let updated_at = metadata
+        .modified()
+        .ok()
+        .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0);
+    Ok(Summary {
+        excerpt: excerpt(file, metadata.len())?,
+        updated_at,
+    })
+}
 fn snapshot(root: &Path) -> Result<Library, String> {
-    let (mut m, rev) = load(root)?;
+    let (mut m, mut rev) = load(root)?;
     let jobs = pending(root);
     let mut warnings = vec![];
     if jobs.is_empty() {
@@ -369,36 +415,16 @@ fn snapshot(root: &Path) -> Result<Library, String> {
         if before != serde_json::to_vec(&m).map_err(err)? {
             revision(root, &rev)?;
             atomic(&meta(root), &m)?;
+            // This is the revision of the manifest we just wrote, not a later reader's revision.
+            rev = fingerprint(&serde_json::to_vec_pretty(&m).map_err(err)?);
         }
     }
     let mut summaries = HashMap::new();
     for i in &m.items {
         if i.kind == "note" {
-            match read(&checked(root, &i.path)?) {
-                Ok(d) => {
-                    let excerpt = d
-                        .content
-                        .lines()
-                        .filter(|l| !l.trim().is_empty())
-                        .take(4)
-                        .collect::<Vec<_>>()
-                        .join(" ")
-                        .chars()
-                        .take(120)
-                        .collect();
-                    let updated_at = fs::metadata(root.join(&i.path))
-                        .and_then(|x| x.modified())
-                        .ok()
-                        .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
-                        .map(|d| d.as_millis() as u64)
-                        .unwrap_or(0);
-                    summaries.insert(
-                        i.id.clone(),
-                        Summary {
-                            excerpt,
-                            updated_at,
-                        },
-                    );
+            match checked(root, &i.path).and_then(|path| note_summary(&path)) {
+                Ok(summary) => {
+                    summaries.insert(i.id.clone(), summary);
                 }
                 Err(e) => warnings.push(format!("{}：{e}", i.name)),
             }
@@ -406,7 +432,7 @@ fn snapshot(root: &Path) -> Result<Library, String> {
     }
     Ok(Library {
         root: display(root),
-        revision: load(root)?.1,
+        revision: rev,
         items: m.items,
         trash: m.trash,
         summaries,
@@ -606,6 +632,21 @@ fn prepare(
         if !dst.parent().is_some_and(|p| p.exists()) {
             return Err("原位置已不存在，请选择恢复位置".into());
         }
+        // A folder recreated under the same name has a different stable ID.
+        let restored_parent = if base.kind == "notebook" {
+            String::new()
+        } else {
+            let (folder, _) = destination.rsplit_once('/').ok_or("请选择恢复位置")?;
+            let id = m
+                .items
+                .iter()
+                .find(|i| i.path.eq_ignore_ascii_case(folder))
+                .ok_or("原位置已不存在，请选择恢复位置")?
+                .id
+                .clone();
+            parent_path(&m, &id, &base.kind)?;
+            id
+        };
         moves.push(Move {
             old_path: t.stored_path.clone(),
             new_path: destination.clone(),
@@ -614,9 +655,16 @@ fn prepare(
             let old = i.path.clone();
             i.path = relocated(&i.path, &t.original_path, &destination);
             if i.id == base.id {
-                if !parent.is_empty() {
-                    i.parent = parent.into()
+                if i.parent != restored_parent
+                    || m.items.iter().any(|other| {
+                        other.parent == restored_parent
+                            && other.kind == i.kind
+                            && other.order == i.order
+                    })
+                {
+                    i.order = next_order(&m, &restored_parent, &i.kind);
                 }
+                i.parent = restored_parent.clone();
                 i.name = (if i.kind == "note" {
                     Path::new(&destination).file_stem()
                 } else {
@@ -687,7 +735,11 @@ fn prepare(
                 old_path: item.path.clone(),
                 new_path: dest.clone(),
             });
-            let order = next_order(&m, parent, &item.kind);
+            let order = if item.parent == parent {
+                item.order
+            } else {
+                next_order(&m, parent, &item.kind)
+            };
             for i in &mut m.items {
                 if under(&i.path, &item.path) {
                     let old = i.path.clone();
@@ -745,6 +797,11 @@ fn run_journal(root: &Path, j: &mut Journal) -> Result<Outcome, String> {
         .join(".inkdown/operations")
         .join(format!("{}.json", j.plan.id));
     let mut out = Outcome {
+        removed: if j.plan.action == "trash" {
+            j.plan.moves.iter().map(|mv| mv.old_path.clone()).collect()
+        } else {
+            vec![]
+        },
         mappings: vec![],
         documents: vec![],
         complete: false,
@@ -767,7 +824,10 @@ fn run_journal(root: &Path, j: &mut Journal) -> Result<Outcome, String> {
         j.moved = true;
         atomic(&file, j)?;
     }
-    out.mappings = j.plan.mappings.clone();
+    // Restoring a trashed file does not move any live tabs or reading positions.
+    if j.plan.action == "move" {
+        out.mappings = j.plan.mappings.clone();
+    }
     for e in &j.edits {
         let path = checked(root, &e.path)?;
         match read(&path) {
@@ -1137,6 +1197,22 @@ pub fn notebook_import_commit(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn summary_read_is_bounded_and_preserves_unicode() {
+        let data = vec![b'a'; 1024 * 1024];
+        let mut cursor = std::io::Cursor::new(data);
+        assert_eq!(excerpt(&mut cursor, 1024 * 1024).unwrap().len(), 120);
+        assert_eq!(cursor.position(), SUMMARY_BYTES);
+        let mut edge = vec![b' '; 8191];
+        edge.extend_from_slice("中文".as_bytes());
+        assert!(excerpt(edge.as_slice(), edge.len() as u64).is_ok());
+        assert_eq!(
+            excerpt("\u{feff}# 学习\r\n\r\n正文".as_bytes(), 26).unwrap(),
+            "# 学习 正文"
+        );
+        assert!(excerpt(&[0xff][..], 1).is_err());
+        assert!(excerpt(&[0xe4][..], 1).is_err());
+    }
     fn library() -> tempfile::TempDir {
         let t = tempfile::tempdir().unwrap();
         for p in [".inkdown/operations", ".inkdown/trash", "assets"] {
@@ -1200,6 +1276,59 @@ mod tests {
             "external"
         );
         assert_eq!(pending(t.path()).len(), 1);
+    }
+    #[test]
+    fn rename_preserves_manual_order() {
+        let t = library();
+        fs::create_dir(t.path().join("数学")).unwrap();
+        for name in ["A.md", "B.md"] {
+            fs::write(t.path().join("数学").join(name), name).unwrap();
+        }
+        let l = snapshot(t.path()).unwrap();
+        let a = l.items.iter().find(|i| i.name == "A").unwrap();
+        let p = prepare(t.path(), &l.revision, &a.id, "move", &a.parent, "C").unwrap();
+        let c = p.next.items.iter().find(|i| i.name == "C").unwrap();
+        assert_eq!(a.order, c.order);
+    }
+    #[test]
+    fn restore_rebinds_to_recreated_chapter() {
+        let t = library();
+        let chapter = t.path().join("数学/代数");
+        fs::create_dir_all(&chapter).unwrap();
+        fs::write(chapter.join("A.md"), "原笔记").unwrap();
+        let l = snapshot(t.path()).unwrap();
+        let a = l.items.iter().find(|i| i.kind == "note").unwrap();
+        let mut j = Journal {
+            plan: prepare(t.path(), &l.revision, &a.id, "trash", "", "").unwrap(),
+            edits: vec![],
+            before: vec![],
+            moved: false,
+        };
+        let out = run_journal(t.path(), &mut j).unwrap();
+        assert_eq!(out.removed, vec![a.path.clone()]);
+        fs::remove_dir(&chapter).unwrap();
+        snapshot(t.path()).unwrap();
+        fs::create_dir(&chapter).unwrap();
+        let current = snapshot(t.path()).unwrap();
+        let parent = current.items.iter().find(|i| i.kind == "chapter").unwrap();
+        assert_ne!(a.parent, parent.id);
+        j.plan = prepare(
+            t.path(),
+            &current.revision,
+            &current.trash[0].id,
+            "restore",
+            "",
+            "",
+        )
+        .unwrap();
+        j.moved = false;
+        let result = run_journal(t.path(), &mut j).unwrap();
+        assert!(result.mappings.is_empty() && result.removed.is_empty());
+        let restored = snapshot(t.path()).unwrap();
+        assert_eq!(
+            restored.items.iter().find(|i| i.id == a.id).unwrap().parent,
+            parent.id
+        );
     }
     #[test]
     fn trash_restore_preserves_identity() {

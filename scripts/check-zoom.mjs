@@ -83,7 +83,7 @@ try {
   if (Math.abs(after.height - toolbar.height) > 1 || Math.abs(after.width - toolbar.width) > 1)
     throw Error('Browser chrome was zoomed');
   results.push('Ctrl wheel scales content only');
-  await page.getByRole('button', { name: '编辑', exact: true }).click();
+  await page.getByRole('button', { name: '分栏', exact: true }).click();
   await page.locator('.cm-content').fill(source);
   for (let i = 0; i < 4; i++) await page.keyboard.press('Control+=');
   await zoom(150);

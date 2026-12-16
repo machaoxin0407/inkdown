@@ -69,8 +69,7 @@ fn list_directory(path: String, access: State<Access>) -> Result<Vec<Entry>, Str
     entries.sort_by(|a,b| b.directory.cmp(&a.directory).then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase())));
     Ok(entries)
 }
-fn save_bytes(path: &Path, content: &str, expected: Option<&str>, bom: bool, newline: &str) -> Result<Document, String> {
-    if !markdown(path) { return Err("请使用 .md、.markdown 或 .mdown 扩展名".into()); }
+fn check_save_target(path: &Path, expected: Option<&str>) -> Result<(), String> {
     match fs::read(path) {
         Ok(bytes) => {
             if expected != Some(fingerprint(&bytes).as_str()) { return Err("CONFLICT".into()); }
@@ -79,6 +78,11 @@ fn save_bytes(path: &Path, content: &str, expected: Option<&str>, bom: bool, new
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => { if expected.is_some() { return Err("CONFLICT".into()); } },
         Err(e) => return Err(err(e)),
     }
+    Ok(())
+}
+fn save_bytes(path: &Path, content: &str, expected: Option<&str>, bom: bool, newline: &str) -> Result<Document, String> {
+    if !markdown(path) { return Err("请使用 .md、.markdown 或 .mdown 扩展名".into()); }
+    check_save_target(path, expected)?;
     let normalized = content.replace("\r\n", "\n");
     let text = if newline == "CRLF" { normalized.replace('\n', "\r\n") } else { normalized };
     let mut bytes = Vec::with_capacity(text.len() + 3);
@@ -87,10 +91,29 @@ fn save_bytes(path: &Path, content: &str, expected: Option<&str>, bom: bool, new
     let mut tmp = tempfile::NamedTempFile::new_in(path.parent().ok_or("无效保存路径")?).map_err(err)?;
     tmp.write_all(&bytes).map_err(err)?;
     tmp.as_file().sync_all().map_err(err)?;
-    // Recheck after writing the temporary file, before atomic replacement.
-    let current = match fs::read(path) { Ok(v) => Some(fingerprint(&v)), Err(e) if e.kind() == std::io::ErrorKind::NotFound => None, Err(e) => return Err(err(e)) };
-    if current.as_deref() != expected { return Err("CONFLICT".into()); }
-    tmp.persist(path).map_err(err)?;
+    // A Windows reader can briefly deny replacement. Revalidate the target
+    // on every attempt, and never replace a file created by another writer.
+    let mut delays = [20, 50, 100, 200].into_iter();
+    loop {
+        check_save_target(path, expected)?;
+        let persisted = if expected.is_none() {
+            tmp.persist_noclobber(path)
+        } else {
+            tmp.persist(path)
+        };
+        let Err(failure) = persisted else { break };
+        if failure.error.kind() == std::io::ErrorKind::AlreadyExists {
+            return Err("CONFLICT".into());
+        }
+        if cfg!(windows) && matches!(failure.error.raw_os_error(), Some(5 | 32 | 33)) {
+            if let Some(ms) = delays.next() {
+                tmp = failure.file;
+                std::thread::sleep(std::time::Duration::from_millis(ms));
+                continue;
+            }
+        }
+        return Err(err(failure));
+    }
     decode(path, bytes)
 }
 #[tauri::command]
@@ -155,6 +178,29 @@ pub fn run() {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(windows)]
+    #[test]
+    fn brief_read_lock_allows_save_but_later_edits_win() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        for edit in [false, true] {
+            let path = dir.path().join("lock.md");
+            fs::write(&path, "before").unwrap();
+            let version = read(&path).unwrap().fingerprint;
+            let locked = fs::OpenOptions::new().read(true).share_mode(3).open(&path).unwrap();
+            let other = path.clone();
+            let reader = std::thread::spawn(move || {
+                std::thread::sleep(std::time::Duration::from_millis(35));
+                if edit { fs::write(other, "external").unwrap(); }
+                drop(locked);
+            });
+            let result = save_bytes(&path, "mine", Some(&version), false, "LF");
+            reader.join().unwrap();
+            if edit { assert_eq!(result.unwrap_err(), "CONFLICT"); }
+            else { result.unwrap(); }
+            assert_eq!(fs::read_to_string(path).unwrap(), if edit { "external" } else { "mine" });
+        }
+    }
     #[test] fn utf8_bom_and_crlf_roundtrip() {
         let dir = tempfile::tempdir().unwrap(); let path = dir.path().join("中文 空格.md");
         fs::write(&path, b"\xef\xbb\xbf# hello\r\nworld\r\n").unwrap();

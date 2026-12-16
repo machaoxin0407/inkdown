@@ -56,7 +56,7 @@ try {
   }
   page.on('pageerror', (e) => errors.push(String(e)));
   await page.locator('.prose h1').waitFor();
-  await page.getByRole('button', { name: '编辑', exact: true }).click();
+  await page.getByRole('button', { name: '分栏', exact: true }).click();
   await page.locator('.cm-content').fill(source);
   await page.getByRole('heading', { name: '同步阅读测试', exact: true }).waitFor();
   const editor = page.locator('.cm-scroller'),

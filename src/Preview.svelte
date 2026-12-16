@@ -291,7 +291,7 @@
       if (!stale && renderedSource === content) ontask(Number(task.dataset.taskOffset), content[Number(task.dataset.taskOffset) + 1] === ' ', content);
       return;
     }
-    if (stale) { event.preventDefault(); return; }
+    if (stale || renderedSource !== content) { event.preventDefault(); return; }
     const link = (event.target as Element).closest('a');
     if (!link) return;
     event.preventDefault();

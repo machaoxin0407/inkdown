@@ -110,7 +110,7 @@ async function open(path) {
   await expect(page.locator('.statusbar')).not.toContainText('正在处理');
   await picker([path]);
   await page.keyboard.press('Control+o');
-  await page.getByRole('tab', { name: path.split(/[\\/]/).pop(), exact: true }).waitFor();
+  await expect(page.locator('.breadcrumb strong')).toHaveText(path.split(/[\\/]/).pop());
   await expect(page.locator('.open-folder')).toBeEnabled();
 }
 await check('startup argument + UTF8 BOM CRLF save', async () => {
@@ -145,13 +145,13 @@ await check('save as retains original and updates tab path', async () => {
     )
       await page.getByRole('button', { name: '替换', exact: true }).click();
   }
-  await page.getByRole('tab', { name: '另存为.md', exact: true }).waitFor();
+  await expect(page.locator('.breadcrumb strong')).toHaveText('另存为.md');
   if (!(await readFile(saveAs, 'utf8')).includes('我的修改')) throw Error('Missing copy');
 });
 await check('duplicate open is one tab', async () => {
   await open(saveAs);
-  if ((await page.getByRole('tab', { name: '另存为.md', exact: true }).count()) !== 1)
-    throw Error('Duplicate tab');
+  await expect(page.locator('.tabbar')).toHaveCount(0);
+  await expect(page.locator('.breadcrumb strong')).toHaveText('另存为.md');
 });
 await check('read only file preserves dirty buffer', async () => {
   await page.locator('.cm-content').fill('# 只读修改');

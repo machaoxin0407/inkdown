@@ -55,6 +55,7 @@ export interface NotebookEdit {
   newline: string;
 }
 export interface OperationOutcome {
+  removed: string[];
   mappings: PathMapping[];
   documents: DocumentData[];
   complete: boolean;
@@ -154,6 +155,7 @@ const md = new MarkdownIt({ html: false });
 /** Only destination spans are changed. Fences, inline code and ordinary text stay intact. */
 export function markdownDestinations(
   source: string,
+  references = new Map<string, boolean>(),
 ): { from: number; to: number; href: string; image: boolean }[] {
   const env: { references?: Record<string, { href: string }> } = {};
   const tokens = md.parse(source, env),
@@ -163,7 +165,6 @@ export function markdownDestinations(
     .filter((t) => ['fence', 'code_block'].includes(t.type) && t.map)
     .map((t) => [starts[t.map![0]], starts[t.map![1]] ?? source.length]);
   const out: { from: number; to: number; href: string; image: boolean }[] = [];
-  const references = new Map<string, boolean>();
   const key = (s: string) => md.utils.unescapeAll(s).trim().replace(/\s+/g, ' ').toUpperCase();
   const parse = (at: number, image: boolean) => {
     const d = md.helpers.parseLinkDestination(source, at, source.length);
@@ -176,7 +177,9 @@ export function markdownDestinations(
     };
   };
   const definitions: { from: number; to: number; href: string; image: boolean; key: string }[] = [];
-  for (const m of source.matchAll(/^ {0,3}\[([^\]\n]+)\]:[ \t]*(?:\n[ \t]*)?/gm)) {
+  for (const m of source.matchAll(
+    /^(?: {0,3}>[ \t]?)* {0,3}\[([^\]\n]+)\]:[ \t]*(?:\n(?: {0,3}>[ \t]?)*[ \t]*)?/gm,
+  )) {
     if (excluded.some(([a, b]) => m.index! >= a && m.index! < b)) continue;
     const d = parse(m.index! + m[0].length, false);
     if (d && env.references?.[key(m[1])]?.href === d.href) {
@@ -254,7 +257,7 @@ export function markdownDestinations(
       ) {
         out.push(d);
         if (!image && source.slice(i + 1, end).includes('!['))
-          for (const nested of markdownDestinations(source.slice(i + 1, end)))
+          for (const nested of markdownDestinations(source.slice(i + 1, end), references))
             out.push({ ...nested, from: nested.from + i + 1, to: nested.to + i + 1 });
       }
       i = close;
@@ -313,13 +316,22 @@ export async function structureEdits(
       newPath: absolute(l.root, m.newPath),
     }));
   const items = plan.action === 'restore' ? plan.next.items : l.items;
+  // A new note may already occupy a trashed note's old path. Existing links
+  // belong to the live note, while restored notes retain their internal links.
+  const livePaths = new Set(l.items.map((i) => pathKey(absolute(l.root, i.path))));
+  const incoming =
+    plan.action === 'restore'
+      ? mappings.filter((m) => !livePaths.has(pathKey(m.oldPath)))
+      : mappings;
   for (const item of items.filter((i) => i.kind === 'note')) {
     let oldRel = item.path,
       sourceRel = item.path,
       newRel = item.path;
+    let restoring = false;
     if (plan.action === 'restore') {
       const mapping = plan.mappings.find((m) => pathKey(m.newPath) === pathKey(item.path));
       if (mapping) {
+        restoring = true;
         oldRel = mapping.oldPath;
         const mv = plan.moves[0];
         sourceRel = mv.oldPath + item.path.slice(mv.newPath.length);
@@ -332,7 +344,7 @@ export async function structureEdits(
       d.content,
       absolute(l.root, oldRel),
       absolute(l.root, newRel),
-      mappings,
+      restoring ? mappings : incoming,
     );
     if (content !== d.content)
       edits.push({
@@ -378,7 +390,8 @@ export async function prepareImport(l: NotebookLibrary, plan: ImportPlan) {
         images.push({ source: target, name, expected: probe.fingerprint });
         replacements.set(
           span.href,
-          encoded(relativePath(file.destination, `assets/${file.id}/${name}`)),
+          encoded(relativePath(file.destination, `assets/${file.id}/${name}`)) +
+            (file.document.content.slice(span.from, span.to).match(/[?#].*$/)?.[0] || ''),
         );
       } catch (e) {
         warnings.push(`${file.source}：${span.href} — ${String(e)}`);
@@ -400,7 +413,9 @@ export class NoteAutosave {
     { timer: ReturnType<typeof setTimeout>; max: ReturnType<typeof setTimeout> }
   >();
   private chains = new Map<string, Promise<boolean>>();
-  private signatures = new Map<string, string>();
+  private signatures = new Map<string, { content: string; pending: boolean }>();
+  private generations = new Map<string, number>();
+  private disposed = false;
   blocked = new Set<string>();
   paused = false;
   constructor(
@@ -408,14 +423,19 @@ export class NoteAutosave {
     private changed: () => void = () => {},
   ) {}
   track(tab: Tab) {
+    if (this.disposed) return;
     if (tab.content === tab.saved && !tab.pending) {
       this.cancel(tab.id);
       this.signatures.delete(tab.id);
       return;
     }
-    if (this.paused || this.blocked.has(tab.id) || tab.external) return;
-    const signature = tab.content + '\0' + tab.pending;
-    if (this.signatures.get(tab.id) === signature) return;
+    if (this.paused || this.blocked.has(tab.id) || tab.external) {
+      this.cancel(tab.id);
+      return;
+    }
+    const signature = { content: tab.content, pending: !!tab.pending };
+    const previous = this.signatures.get(tab.id);
+    if (previous?.content === signature.content && previous.pending === signature.pending) return;
     this.signatures.set(tab.id, signature);
     const old = this.tasks.get(tab.id);
     if (old) clearTimeout(old.timer);
@@ -425,6 +445,11 @@ export class NoteAutosave {
     });
   }
   cancel(id: string) {
+    this.clearTimers(id);
+    this.generations.set(id, (this.generations.get(id) || 0) + 1);
+    this.signatures.delete(id);
+  }
+  private clearTimers(id: string) {
     const t = this.tasks.get(id);
     if (t) {
       clearTimeout(t.timer);
@@ -442,12 +467,24 @@ export class NoteAutosave {
     return task;
   }
   flush(id: string) {
-    this.cancel(id);
+    this.clearTimers(id);
+    const generation = this.generations.get(id) || 0;
     return this.serial(id, async () => {
-      if (this.paused || this.blocked.has(id)) return false;
-      const ok = await this.save(id);
-      if (!ok) this.blocked.add(id);
-      this.changed();
+      if (this.disposed || generation !== (this.generations.get(id) || 0)) return true;
+      if (this.paused || this.blocked.has(id)) {
+        this.signatures.delete(id);
+        return false;
+      }
+      let ok = false;
+      try {
+        ok = await this.save(id);
+      } catch {
+        /* Report failure through the same blocked state as a rejected write. */
+      }
+      if (!this.disposed && generation === (this.generations.get(id) || 0)) {
+        if (!ok) this.blocked.add(id);
+        this.changed();
+      }
       return ok;
     });
   }
@@ -455,12 +492,18 @@ export class NoteAutosave {
     this.blocked.delete(id);
     this.signatures.delete(id);
   }
+  async waitFor(id: string) {
+    // A write can finish after the user undoes back to the previous saved text.
+    while (this.chains.has(id)) await this.chains.get(id);
+  }
   async settle() {
     const queued = [...this.tasks.keys()].map((id) => this.flush(id));
     const results = await Promise.all([...this.chains.values(), ...queued]);
     return results.every(Boolean);
   }
   dispose() {
+    this.disposed = true;
     for (const id of this.tasks.keys()) this.cancel(id);
+    this.signatures.clear();
   }
 }

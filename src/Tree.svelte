@@ -1,10 +1,25 @@
 <script lang="ts">
-  import { ChevronRight, ChevronDown, Folder, FileText, LoaderCircle } from 'lucide-svelte';
+  import {
+    ChevronRight,
+    ChevronDown,
+    Folder,
+    FolderOpen,
+    Plus,
+    FileText,
+    LoaderCircle,
+  } from 'lucide-svelte';
+  import QuickCreate from './QuickCreate.svelte';
+  import DirectoryMenu from './DirectoryMenu.svelte';
   import { api } from './lib/api';
   import type { Entry } from './lib/types';
   import { pathKey } from './lib/types';
   export let entries: Entry[] = [];
   export let activePath = '';
+  export let onselect: (path: string) => void;
+  export let target = '';
+  export let creating: { parent: string; name: string; kind: string; error: string } | null = null;
+  export let oncreate: () => void;
+  export let busy = false;
   export let depth = 0;
   export let onopen: (path: string) => void;
   export let onerror: (error: unknown) => void;
@@ -16,7 +31,10 @@
   export let onaction: (action: string, entry: Entry) => void = () => {};
   let limit = 150;
   const pending = new Set<string>();
-  $: limit = limits[directory] || 150;
+  $: limit = Math.max(
+    limits[directory] || 150,
+    entries.findIndex((e) => e.path === target || e.path === activePath) + 1,
+  );
   $: for (const entry of entries)
     if (
       entry.directory &&
@@ -53,36 +71,54 @@
 </script>
 
 {#each entries.slice(0, limit) as entry (entry.path)}
-  <div class="tree-item">
+  <div
+    class="tree-item"
+    class:target={entry.directory && entry.path === target}
+    class:selected={!entry.directory && pathKey(entry.path) === pathKey(activePath)}
+    style:--level={Math.min(depth, 6)}
+  >
     <button
       class="tree-row"
       class:selected={pathKey(entry.path) === pathKey(activePath)}
-      style:padding-left={`${14 + depth * 14}px`}
       title={entry.path}
       aria-expanded={entry.directory ? !!expanded[entry.path] : undefined}
-      on:click={() => (entry.directory ? toggle(entry) : onopen(entry.path))}
+      on:click={() =>
+        entry.directory ? (onselect(entry.path), toggle(entry)) : onopen(entry.path)}
     >
       {#if entry.directory}{#if loading === entry.path}<LoaderCircle
             size={13}
             class="spin"
           />{:else if expanded[entry.path]}<ChevronDown size={13} />{:else}<ChevronRight
             size={13}
-          />{/if}<Folder size={15} />{:else}<span class="tree-indent"></span><FileText
-          size={15}
-        />{/if}
+          />{/if}{#if expanded[entry.path]}<FolderOpen size={16} />{:else}<Folder
+            size={16}
+          />{/if}{:else}<span class="tree-indent"></span><FileText size={15} />{/if}
       <span class="truncate">{entry.name}</span>
     </button>
-    <details class="tree-actions">
-      <summary aria-label={`操作 ${entry.name}`}>⋯</summary>
-      <div class="tree-action-menu">
-        {#if entry.directory}<button on:click={() => onaction('new', entry)}>新建文档</button
-          ><button on:click={() => onaction('folder', entry)}>新建文件夹</button>{:else}<button
-            on:click={() => onaction('rename', entry)}>重命名</button
-          >{/if}
-        <button on:click={() => onaction('reveal', entry)}>在资源管理器中定位</button>
-      </div>
-    </details>
+    {#if entry.directory}<button
+        class="nav-icon quick-plus"
+        title="新建文档"
+        aria-label={`在 ${entry.name} 新建文档`}
+        on:click={() => onaction('new', entry)}><Plus size={15} /></button
+      >{/if}
+    <DirectoryMenu label={`操作 ${entry.name}`}>
+      {#if entry.directory}<button on:click={() => onaction('new', entry)}>新建文档</button><button
+          on:click={() => onaction('folder', entry)}>新建文件夹</button
+        >{:else}<button on:click={() => onaction('rename', entry)}>重命名</button>{/if}
+      <button on:click={() => onaction('reveal', entry)}>在资源管理器中定位</button>
+    </DirectoryMenu>
   </div>
+  {#if creating?.parent === entry.path}
+    <QuickCreate
+      kind={creating.kind}
+      location={entry.name}
+      bind:name={creating.name}
+      {busy}
+      error={creating.error}
+      {oncreate}
+      oncancel={() => (creating = null)}
+    />
+  {/if}
   {#if entry.directory && expanded[entry.path]}
     <svelte:self
       entries={expanded[entry.path]}
@@ -95,6 +131,11 @@
       bind:limits
       directory={entry.path}
       {onstate}
+      {target}
+      {onselect}
+      bind:creating
+      {oncreate}
+      {busy}
       {onaction}
     />
     {#if !expanded[entry.path].length}<p
