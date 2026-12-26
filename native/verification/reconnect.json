@@ -1,0 +1,10 @@
+{
+  "initialSeconds": 0.421,
+  "replacementSeconds": 9.625,
+  "newWatcherSeconds": 0.625,
+  "reconnectedSeconds": 7.969,
+  "renameSeconds": 0.516,
+  "detachedExcluded": true,
+  "treeUpdated": true,
+  "disconnectNoticeCleared": true
+}

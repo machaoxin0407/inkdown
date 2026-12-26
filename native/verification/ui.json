@@ -1,0 +1,363 @@
+{
+  "files": {
+    "scale": 1.75,
+    "viewport": [
+      1240.0,
+      820.0
+    ],
+    "mode": "Read",
+    "dark": false,
+    "side": "Files",
+    "drawer": false,
+    "graphics": [
+      true,
+      0,
+      []
+    ],
+    "overlay": false,
+    "error": null,
+    "progress": 0.0
+  },
+  "outline": {
+    "scale": 1.75,
+    "viewport": [
+      1240.0,
+      820.0
+    ],
+    "mode": "Read",
+    "dark": false,
+    "side": "Outline",
+    "drawer": false,
+    "graphics": [
+      false,
+      2,
+      []
+    ],
+    "overlay": false,
+    "error": null,
+    "progress": 0.0
+  },
+  "split": {
+    "scale": 1.75,
+    "viewport": [
+      1240.0,
+      820.0
+    ],
+    "mode": "Split",
+    "dark": false,
+    "side": "Outline",
+    "drawer": false,
+    "graphics": [
+      false,
+      2,
+      []
+    ],
+    "overlay": false,
+    "error": null,
+    "progress": 0.0
+  },
+  "dark": {
+    "scale": 1.75,
+    "viewport": [
+      1240.0,
+      820.0
+    ],
+    "mode": "Read",
+    "dark": true,
+    "side": "Outline",
+    "drawer": false,
+    "graphics": [
+      true,
+      0,
+      []
+    ],
+    "overlay": false,
+    "error": null,
+    "progress": 0.0
+  },
+  "pdf": {
+    "scale": 1.75,
+    "viewport": [
+      1240.0,
+      820.0
+    ],
+    "mode": "Read",
+    "dark": true,
+    "side": "Outline",
+    "drawer": false,
+    "graphics": [
+      false,
+      2,
+      []
+    ],
+    "overlay": true,
+    "error": null,
+    "progress": 0.0
+  },
+  "preferences": {
+    "scale": 1.75,
+    "viewport": [
+      1240.0,
+      820.0
+    ],
+    "mode": "Read",
+    "dark": true,
+    "side": "Outline",
+    "drawer": false,
+    "graphics": [
+      false,
+      2,
+      []
+    ],
+    "overlay": true,
+    "error": null,
+    "progress": 0.0
+  },
+  "narrow": {
+    "scale": 1.75,
+    "viewport": [
+      760.0,
+      600.0
+    ],
+    "mode": "Split",
+    "dark": true,
+    "side": "Outline",
+    "drawer": false,
+    "graphics": [
+      false,
+      2,
+      []
+    ],
+    "overlay": false,
+    "error": null,
+    "progress": 0.0
+  },
+  "graphics": {
+    "scale": 1.75,
+    "viewport": [
+      1200.0,
+      800.0
+    ],
+    "mode": "Read",
+    "dark": true,
+    "side": "Outline",
+    "drawer": false,
+    "graphics": [
+      false,
+      2,
+      []
+    ],
+    "overlay": false,
+    "error": null,
+    "progress": 1.0
+  },
+  "quick": {
+    "scale": 1.75,
+    "viewport": [
+      1200.0,
+      800.0
+    ],
+    "mode": "Read",
+    "dark": true,
+    "side": "Outline",
+    "drawer": false,
+    "graphics": [
+      false,
+      2,
+      []
+    ],
+    "overlay": true,
+    "error": null,
+    "progress": 1.0
+  },
+  "menu": {
+    "scale": 1.75,
+    "viewport": [
+      1200.0,
+      800.0
+    ],
+    "mode": "Read",
+    "dark": true,
+    "side": "Outline",
+    "drawer": false,
+    "graphics": [
+      false,
+      2,
+      []
+    ],
+    "overlay": true,
+    "error": null,
+    "progress": 1.0
+  },
+  "drawer": {
+    "scale": 1.75,
+    "viewport": [
+      760.0,
+      560.0
+    ],
+    "mode": "Read",
+    "dark": true,
+    "side": "Outline",
+    "drawer": true,
+    "graphics": [
+      false,
+      2,
+      []
+    ],
+    "overlay": false,
+    "error": null,
+    "progress": 0.5789945125579834
+  },
+  "dpi100": {
+    "scale": 1.0,
+    "viewport": [
+      1156.0,
+      768.0
+    ],
+    "mode": "Read",
+    "dark": false,
+    "side": "Outline",
+    "drawer": false,
+    "graphics": [
+      false,
+      0,
+      []
+    ],
+    "overlay": false,
+    "error": null,
+    "progress": 0.0
+  },
+  "dpi125": {
+    "scale": 1.25,
+    "viewport": [
+      1160.800048828125,
+      770.4000244140625
+    ],
+    "mode": "Split",
+    "dark": false,
+    "side": "Outline",
+    "drawer": false,
+    "graphics": [
+      false,
+      0,
+      []
+    ],
+    "overlay": false,
+    "error": null,
+    "progress": 0.0
+  },
+  "dpi150": {
+    "scale": 1.5,
+    "viewport": [
+      1164.0,
+      772.0
+    ],
+    "mode": "Read",
+    "dark": false,
+    "side": "Outline",
+    "drawer": false,
+    "graphics": [
+      true,
+      0,
+      []
+    ],
+    "overlay": false,
+    "error": null,
+    "progress": 0.0
+  },
+  "books": {
+    "scale": 1.5,
+    "viewport": [
+      1164.0,
+      772.0
+    ],
+    "mode": "Read",
+    "dark": false,
+    "side": "Books",
+    "drawer": false,
+    "graphics": [
+      false,
+      1,
+      []
+    ],
+    "overlay": false,
+    "error": null,
+    "progress": 0.0
+  },
+  "books-dark": {
+    "scale": 1.5,
+    "viewport": [
+      1164.0,
+      772.0
+    ],
+    "mode": "Read",
+    "dark": true,
+    "side": "Books",
+    "drawer": false,
+    "graphics": [
+      false,
+      1,
+      []
+    ],
+    "overlay": false,
+    "error": null,
+    "progress": 0.0
+  },
+  "tags": {
+    "scale": 1.5,
+    "viewport": [
+      1164.0,
+      772.0
+    ],
+    "mode": "Read",
+    "dark": true,
+    "side": "Books",
+    "drawer": false,
+    "graphics": [
+      false,
+      1,
+      []
+    ],
+    "overlay": false,
+    "error": null,
+    "progress": 0.0
+  },
+  "conflict": {
+    "scale": 1.5,
+    "viewport": [
+      1164.0,
+      772.0
+    ],
+    "mode": "Edit",
+    "dark": true,
+    "side": "Books",
+    "drawer": false,
+    "graphics": [
+      false,
+      1,
+      []
+    ],
+    "overlay": true,
+    "error": null,
+    "progress": 0.0
+  },
+  "replace": {
+    "scale": 1.5,
+    "viewport": [
+      1164.0,
+      772.0
+    ],
+    "mode": "Edit",
+    "dark": true,
+    "side": "Books",
+    "drawer": false,
+    "graphics": [
+      false,
+      1,
+      []
+    ],
+    "overlay": false,
+    "error": null,
+    "progress": 0.0
+  }
+}

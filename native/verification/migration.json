@@ -1,0 +1,21 @@
+{
+  "attachments": 2,
+  "backup_identical": true,
+  "catalog_verified": 9,
+  "drafts": 0,
+  "export_verified": true,
+  "files_compared_in_new_library": 8,
+  "files_in_backup": 20,
+  "folders": 3,
+  "mapping_warnings": [],
+  "notes": 6,
+  "original_intact": true,
+  "positions_in_new_library": 2,
+  "profile_unchanged": true,
+  "profile_warnings": [
+    "无法核对位置 计算机网络/传输层/三次握手.md",
+    "无法核对位置 计算机网络/传输层协议/三次握手.md"
+  ],
+  "sample": "notebooks-1797451079055",
+  "trash": 0
+}

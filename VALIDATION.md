@@ -1,5 +1,9 @@
 # 墨页验证记录
 
+## 1.0.0-rc.1 原生候选版（2026 年 12 月 26 日至 27 日）
+
+Rust 与 GPUI 的验证单独记录在[逐项结果](native/verification/RESULTS.md)、[性能报告](native/verification/PERFORMANCE.md)和[迁移演练](native/STORAGE.md)。以下内容保留旧版测试环境和历史结果。
+
 ## v0.5.0 发行包验证（2026-12-17）
 
 - 执行 `npm ci`、`npm test` 和 `npm run package`，前端 64 项、Rust 19 项通过，Svelte 检查无错误或警告。生成 Windows x64 NSIS 安装包，安装版和免安装版的程序版本均为 0.5.0。

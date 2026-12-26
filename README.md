@@ -1,5 +1,20 @@
 # 墨页 Inkdown
 
+**Windows x64 原生候选版 1.0.0-rc.1 已提供。** 使用 Rust 和 GPUI 原生渲染，阅读、编辑、公式、Mermaid 和 PDF 均不需要 WebView2。笔记正文保留为独立 Markdown，SQLite 管理目录、标签、历史和全文索引。
+
+[下载免安装版](https://github.com/machaoxin0407/inkdown/releases/download/v1.0.0-rc.1/Inkdown-Native-1.0.0-rc.1-x64-portable.zip) · [下载安装包](https://github.com/machaoxin0407/inkdown/releases/download/v1.0.0-rc.1/Inkdown-Native-1.0.0-rc.1-x64-setup.exe) · [预发布说明和校验值](https://github.com/machaoxin0407/inkdown/releases/tag/v1.0.0-rc.1) · [稳定版 0.5.0](https://github.com/machaoxin0407/inkdown/releases/tag/v0.5.0)
+
+[运行与构建](native/README.md) · [迁移与回退](native/STORAGE.md) · [验收清单](native/verification/RESULTS.md) · [性能实测](native/verification/PERFORMANCE.md)
+
+- 候选版尚未签名，可用[SHA-256 清单](native/verification/SHA256SUMS.txt)核对。免安装版解压后运行 `inkdown-native.exe`，将 `inkdown-typeset.exe` 保持在同一目录。
+- 从源码开始，在项目根目录用 PowerShell 7 执行 `./scripts/native.ps1 -Mode Run`。原生构建独立于下文的 npm 和 Tauri 流程。
+- 原生版可以与旧版并存。迁移前关闭旧版，在原生窗口选择「笔记本 → 迁移 0.5 版笔记库」。工具先建立独立备份与新库，不会直接升级原库。尚未完成所有独立系统验收，保留旧版及备份。
+- 以下保留稳定版 0.5.0 的使用和开发说明。
+
+![墨页原生版笔记库](native/verification/books.png)
+
+## 旧版 0.5.0
+
 面向 Windows 10/11 x64 的轻量、离线 Markdown 阅读与编辑器。Tauri 2 + Svelte 5 + TypeScript，复用系统 WebView2，不打包 Chromium。
 
 [产品网站与下载](http://150.158.39.166/inkdown/) · [GitHub Releases（HTTPS 备用下载）](https://github.com/machaoxin0407/inkdown/releases/latest) · [反馈问题](https://github.com/machaoxin0407/inkdown/issues)
@@ -103,6 +118,16 @@
 - 原始 HTML 作为文本显示，渲染 HTML/SVG 经 DOMPurify 清理；KaTeX 禁用受信任命令，Mermaid 严格模式；CSP 禁止远程资源、iframe、对象和表单提交。
 - 首次安装到没有 WebView2 的机器时需要联网安装微软运行时；已有 WebView2 的机器上可离线运行。WebView2 运行时的安装体积和浏览器缓存不算应用本体体积。
 
+## 工作区界面
+
+顶部的「快速打开」可用 `Ctrl+P` 唤起。蓝色短线标出当前资料类型和显示模式，状态栏上沿的细线显示阅读进度。窗口宽度不超过 920 像素时，侧栏收进抽屉，按 `Ctrl+B` 展开或收起。
+
+界面参考 [Argus 的视图逻辑分层](https://github.com/Ray-lea/Argus/blob/44461ebd2980238940e4406cdfa9691e69db6ed2/docs/architecture/frontend.md) 和[主题参数](https://github.com/Ray-lea/Argus/blob/44461ebd2980238940e4406cdfa9691e69db6ed2/resources/theme.json)。0.5.0 使用 Tauri 和 Svelte，保留 280 像素目录栏，给笔记层级和行内操作留出空间。
+
+- `src/lib/shell.ts` 处理模式切换、主题解析、阅读百分比和设置读写。存储由调用方传入，沿用 `inkdown.settings`。
+- `src/App.svelte` 协调文档、系统主题和窗口事件。`ModeSwitch.svelte`、`StatusBar.svelte` 负责展示状态和接收操作。
+- `src/theme.css` 集中定义界面字体、尺寸和明暗色。正文缩放与 PDF 输出样式保持独立。
+
 ## 开发与构建
 
 需要 Node.js 22.12+、Rust stable MSVC 工具链、Visual Studio 2022 Build Tools 的 C++ 工作负载及 Windows SDK。
@@ -120,6 +145,7 @@ npm run dev              # 仅浏览器界面预览，本地文件操作需桌�
 npm run check
 npm test
 powershell -NoProfile -ExecutionPolicy Bypass -File scripts/desktop.ps1 test
+node scripts/check-shell.mjs    # 需启动 npm run dev，验证快速打开、进度、窗口布局和主题
 node scripts/check-ui.mjs       # 需先启动 npm run dev，需本机 Chrome
 node scripts/check-productivity.mjs # 草稿、位置、快速打开与原生剪贴板
 node scripts/check-zoom.mjs --native # 桌面缩放、持久化与同步滚动

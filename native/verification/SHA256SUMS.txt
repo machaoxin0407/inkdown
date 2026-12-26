@@ -1,0 +1,9 @@
+755310729625f02cd59940e232577eb783894ebab7ffee27e00c92388db17909  Inkdown-Native-1.0.0-rc.1-x64-portable.zip
+8f1d73e9f9cb13f31cce94aab0554772081580c4c17cfd1530cb0b270e80d7fa  Inkdown-Native-1.0.0-rc.1-x64-setup.exe
+e8c32a61c52c34741e3bd97b135e73d89b9abe4b54e399b8a1462971df73421b  verify-native-windows.ps1
+e883afad8add6e8010194b2d8dd25cf206444e6b0116e14f5d9ffda7519656f3  Inkdown-Native-1.0.0-rc.1-x64/.inkdown-native
+12596413a3bd4d70eb879c722c4ce3df7af7ceb692bd740258ab7a8c8c3289ba  Inkdown-Native-1.0.0-rc.1-x64/inkdown-native.exe
+c975714d91a22bb32d8cedd4eceb29cc78e73eba15696f2f0fb595aed4a2b1ee  Inkdown-Native-1.0.0-rc.1-x64/inkdown-typeset.exe
+5840408efcb89e587e5f914e3b460b8ce722bf90a4f5fbf60936321ad3644c4e  Inkdown-Native-1.0.0-rc.1-x64/LICENSE
+d21968ca9477ac4dd57b743e08867f1a4a70a00ef3b0e111c2cff15c22bec94d  Inkdown-Native-1.0.0-rc.1-x64/README.md
+450f1873f0931f4551c9a19dbbf860a236e91cf94c67cd3f6c9edeb6321cb199  Inkdown-Native-1.0.0-rc.1-x64/THIRD_PARTY_NOTICES.txt

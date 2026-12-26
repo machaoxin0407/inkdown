@@ -16,7 +16,13 @@ GitHub `production` 环境需要：Secrets `DEPLOY_KEY`、`DEPLOY_KNOWN_HOSTS`�
 
 服务器复用 Caddy；`/inkdown/*` 映射至 `/srv/inkdown/current`，去掉 URL 前缀。`/inkdown` 跳转到末尾带斜线的路径，其他 IP 请求保留原有跳转。配置变更先 `caddy validate` 再 reload。
 
-## 软件新版发布
+## 原生候选版的 GitHub 预发布
+
+原生版单独使用 `native/Cargo.toml` 的版本号，旧版 Tauri 和 npm 仍为 0.5.0。原生版的[构建、测试和打包](native/README.md)在 Windows x64 上完成。将 `release/native/` 中匹配版本的安装包、免安装 ZIP、SHA-256 清单及 `verify-native-windows.ps1` 作为 GitHub 预发布附件。免安装包内的两个 EXE 必须放在一起。
+
+从已验证的提交创建 `v1.0.0-rc.1` 这类标签，创建预发布草稿并核对上传后的大小和 SHA-256。发布时保留 `prerelease` 标识并关闭 `latest`。网站工作流跳过预发布，正式下载入口继续使用最新稳定版。禁止用候选包覆盖已经发布的稳定版文件。
+
+## 旧版 Tauri 正式发行
 
 1. 更新 package.json、package-lock.json、Cargo.toml、Cargo.lock、tauri.conf.json 的一致版本和发行说明。
 2. Windows 上执行 `npm ci`、`npm test`、`npm run package`，运行桌面回归。依赖变化时更新第三方许可，再打包。
