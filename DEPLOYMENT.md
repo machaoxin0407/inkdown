@@ -49,7 +49,9 @@ node scripts/build-website.mjs "$root/native" "$root/native.json" "$root/stable"
 node scripts/check-website.mjs "$root/site"
 ```
 
-生成目录必须不存在；重复测试时使用新的输出目录。`check-website.mjs` 使用本机 Chrome，启动临时 HTTP 服务并检查页面，不需要改变服务器。上线后用 `node scripts/check-website.mjs http://150.158.39.166/inkdown/` 复核公开页面、两套下载及其校验值。
+生成目录必须不存在；重复测试时使用新的输出目录。`check-website.mjs` 使用本机 Chrome，启动临时 HTTP 服务并检查页面，不需要改变服务器。上线后用 `node scripts/check-website.mjs "$root/site" http://150.158.39.166/inkdown/`。该命令用 Chrome 验证本地构建的页面行为，另用 Node.js 读取公开清单，对比线上首页、脚本、图片及两套下载文件的 SHA-256。两项检查分开报告。
+
+现有官网使用 HTTP。部分浏览器会自动改用 HTTPS，当前 IP 地址的证书可能无法通过验证。请保留浏览器安全设置，遇到此情况可使用 [GitHub HTTPS 备用下载](https://github.com/machaoxin0407/inkdown/releases/tag/v1.0.0-rc.1)。公开文件比对无法验证用户浏览器的证书信任状态。
 
 部署脚本的原子链接切换测试在 Linux 上运行：`python3 -m unittest discover -s tests -p test_website_deploy.py`。普通 Windows 账号可能没有创建符号链接的权限，不能直接完成这项服务器专用测试。
 

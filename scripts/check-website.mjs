@@ -3,9 +3,14 @@ import { createServer } from 'node:http';
 import { readFile, mkdir } from 'node:fs/promises';
 import { resolve, join, extname, sep } from 'node:path';
 import { createHash } from 'node:crypto';
+// A browser may automatically upgrade the public HTTP mirror to HTTPS.
+// Keep local UI assertions separate from byte-for-byte public verification.
+// Never disable HTTPS upgrades or certificate validation in the browser.
 const site = process.argv[2] || 'artifacts/site';
 const live = /^https?:\/\//.test(site);
 const root = live ? null : resolve(site);
+const published = process.argv[3];
+if (live && published) throw Error('Expected a local build directory before the public URL');
 const mime = {
   '.html': 'text/html; charset=utf-8',
   '.css': 'text/css',
@@ -150,4 +155,34 @@ try {
 } finally {
   await browser.close();
   if (!live) server.close();
+}
+
+// Only use file names and digests from the locally verified build. Remote
+// responses are hashed as byte streams, never executed or saved to disk.
+if (published) {
+  const mirror = new URL(published);
+  if (!['http:', 'https:'].includes(mirror.protocol) || !mirror.pathname.endsWith('/'))
+    throw Error('Expected a public HTTP(S) base URL ending in /');
+  const manifest = JSON.parse(await readFile(join(root, 'manifest.json'), 'utf8'));
+  const options = { cache: 'no-cache', redirect: 'error' };
+  const response = await fetch(new URL('manifest.json', mirror), options);
+  if (!response.ok) throw Error('Public manifest unavailable');
+  const online = await response.json();
+  if (
+    Object.keys(online).length !== Object.keys(manifest).length ||
+    Object.entries(manifest).some(([key, digest]) => online[key] !== digest)
+  )
+    throw Error('Public manifest differs from local build');
+  for (const [path, expected] of Object.entries(manifest)) {
+    const url = new URL(path, mirror);
+    if (url.origin !== mirror.origin || !url.pathname.startsWith(mirror.pathname))
+      throw Error('Invalid local manifest path');
+    const file = await fetch(url, options);
+    if (!file.ok) throw Error('Public resource unavailable: ' + path);
+    const hash = createHash('sha256');
+    for await (const chunk of file.body) hash.update(chunk);
+    if (hash.digest('hex') !== expected) throw Error('Public hash mismatch: ' + path);
+    console.log('Public SHA-256 verified', path);
+  }
+  console.log('PASS public manifest and all', Object.keys(manifest).length, 'files');
 }
