@@ -36,6 +36,7 @@ summary {
   touch-action: manipulation;
 }
 a:focus-visible,
+button:focus-visible,
 summary:focus-visible {
   outline: 3px solid var(--green);
   outline-offset: 5px;
@@ -46,7 +47,7 @@ summary:focus-visible {
   padding-inline: 28px;
 }
 .nav {
-  height: 100px;
+  height: 82px;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -78,12 +79,28 @@ a:hover {
 }
 .hero {
   text-align: center;
-  padding-top: 76px;
+  padding-top: 54px;
 }
 .eyebrow {
   font: 12px/1.6 monospace;
   letter-spacing: 2px;
   color: var(--green);
+}
+.release-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  border-radius: 24px;
+  padding: 5px 14px;
+  color: var(--green);
+  font-size: 13px;
+  background: var(--soft);
+}
+.release-badge span:nth-child(2) {
+  font: 12px monospace;
+}
+.release-badge:hover {
+  background: var(--line);
 }
 .dot {
   display: inline-block;
@@ -91,7 +108,6 @@ a:hover {
   height: 6px;
   border-radius: 50%;
   background: var(--green);
-  margin-right: 8px;
 }
 h1,
 h2,
@@ -100,10 +116,11 @@ p {
   margin-top: 0;
 }
 h1 {
-  font-size: clamp(46px, 7vw, 78px);
+  font-size: clamp(42px, 6vw, 72px);
+  text-wrap: balance;
   line-height: 1.22;
   letter-spacing: -2px;
-  margin: 28px 0;
+  margin: 22px 0 14px;
 }
 h1 span {
   color: var(--green);
@@ -118,7 +135,7 @@ h1 span {
   align-items: center;
   justify-content: center;
   gap: 28px;
-  margin: 30px 0 18px;
+  margin: 24px 0 14px;
 }
 .button {
   display: inline-flex;
@@ -166,24 +183,50 @@ h1 span {
   margin-left: 18px;
 }
 .product {
-  margin: 48px 0 0;
+  margin: 38px 0 0;
   border: 1px solid #cbd5c7;
   border-radius: 12px;
   background: var(--paper);
   overflow: hidden;
   box-shadow: 0 24px 70px #24362610;
 }
-.window-bar {
+.window-bar:not([hidden]) {
   display: flex;
-  justify-content: space-between;
-  padding: 12px 18px;
+  justify-content: center;
+  gap: 4px;
+  padding: 9px;
   background: #e8ede3;
+  border-bottom: 1px solid var(--line);
+}
+.window-bar button {
   color: var(--muted);
-  font-size: 10px;
-  letter-spacing: 1.5px;
+  border: none;
+  background: none;
+  font: inherit;
+  font-size: 14px;
+  border-radius: 6px;
+  padding: 6px 24px;
+  cursor: pointer;
+}
+.window-bar button:hover {
+  color: var(--ink);
+}
+.window-bar button[aria-pressed='true'] {
+  color: var(--ink);
+  box-shadow: 0 1px 4px #23372d1a;
+  background: var(--paper);
+  font-weight: 600;
+}
+.window-bar button:focus-visible {
+  outline-offset: 1px;
+}
+.screen {
+  overflow: hidden;
+  aspect-ratio: 1200/796;
 }
 .product img {
-  width: 100%;
+  width: 101.667%;
+  margin-left: -0.833%;
   height: auto;
   display: block;
 }
@@ -266,6 +309,46 @@ h3 {
   padding: 32px;
   border: 1px solid #ccd6c7;
   border-radius: var(--radius);
+}
+.channel {
+  display: inline-block;
+  margin-left: 4px;
+  vertical-align: middle;
+  border-radius: 5px;
+  padding: 1px 9px;
+  background: var(--soft);
+  font-size: 13px;
+  color: var(--green);
+}
+.release-links,
+.stable-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 22px;
+}
+.stable {
+  border-top: 1px solid #c5d2bf;
+  margin-top: 32px;
+  padding-top: 22px;
+}
+.stable h3 {
+  font-size: 17px;
+  margin: 0 0 4px;
+}
+.stable p {
+  font-size: 14px;
+  color: var(--muted);
+  margin-bottom: 6px;
+}
+.stable-links a {
+  color: var(--green);
+  font-size: 14px;
+  padding: 8px 0;
+  text-decoration: underline;
+  text-underline-offset: 4px;
+}
+.stable-links a:hover {
+  color: var(--ink);
 }
 .card-label {
   font: 11px monospace;
@@ -400,8 +483,29 @@ footer p {
   .product {
     margin-top: 36px;
   }
-  .window-bar span:last-child {
+  .window-bar:not([hidden]) {
+    padding: 5px;
+    gap: 1px;
+  }
+  .window-bar button {
+    flex: 1;
+    font-size: 12px;
+    padding: 8px 0;
+    white-space: nowrap;
+  }
+  .product figcaption {
+    font-size: 11px;
+    padding: 8px;
+  }
+  .download-card {
+    grid-row: 1;
+  }
+  .download-grid > div:first-child .eyebrow,
+  .download-grid h2 {
     display: none;
+  }
+  .stable {
+    margin-top: 22px;
   }
   .principles {
     padding-block: 32px;
@@ -459,6 +563,13 @@ footer p {
     gap: 16px;
     flex-wrap: wrap;
   }
+  .hero .button {
+    padding-inline: 14px;
+    gap: 14px;
+  }
+  .intro {
+    font-size: 14px;
+  }
   .fine > span {
     display: block;
     margin: 0;
@@ -471,6 +582,27 @@ footer p {
   }
   .download-links {
     flex-wrap: wrap;
+  }
+}
+@media (max-width: 370px) {
+  .wrap {
+    padding-inline: 16px;
+  }
+  .nav nav {
+    gap: 12px;
+  }
+  .button {
+    padding-inline: 14px;
+    gap: 12px;
+  }
+  .download-card {
+    padding: 18px;
+  }
+  .stable-links {
+    gap: 0 14px;
+  }
+  .principles p {
+    font-size: 11px;
   }
 }
 @media (prefers-reduced-motion: reduce) {

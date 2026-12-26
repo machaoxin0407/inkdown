@@ -8,7 +8,7 @@
 
 修改 `website/`，提交并推送到 `main`；GitHub Actions 的 **Deploy download website** 自动执行。也可在 Actions 页面点击 Run workflow。修改部署脚本同样触发部署；普通桌面源码提交不触发网站发布。
 
-工作流从最新正式 GitHub Release 取得文件，验证所有必需资产及 SHA-256 后生成 `release.json`，将静态网站上传至服务器并原子切换。构建步骤只用 Node.js 内置模块，不需要 npm install。网页运行时只读取本站的 release.json，不调用 GitHub API。
+主下载入口固定为工作流 `NATIVE_TAG` 指定的原生候选版，当前是 `v1.0.0-rc.1`。稳定版入口读取 GitHub 最新正式版，当前是 `v0.5.0`。工作流分别下载完整的两套资产，核对发布状态和 SHA-256。原生版清单还须与仓库 `native/verification/SHA256SUMS.txt` 一致。生成的 `release.json` 在顶层描述主下载版本，在 `stable` 字段保留稳定版信息。两个版本都使用 `downloads/<标签>/` 独立路径。核验通过后上传网站并原子切换，随后比对线上首页和版本信息。构建步骤只用 Node.js 内置模块，不需要 npm install。网页运行时只读取本站的 `release.json`，不调用 GitHub API。加载失败、版本不符或 JavaScript 未启用时，下载入口链接到各自的 GitHub 发布页。
 
 上传使用 rsync 校验内容并复用服务器当前版本中未变化的文件，避免每次改网页都重传安装包。服务器需要 Python 3、rsync 和 tar；最终仍验证完整文件清单与 SHA-256，校验通过后才切换 current。
 
@@ -20,7 +20,7 @@ GitHub `production` 环境需要：Secrets `DEPLOY_KEY`、`DEPLOY_KNOWN_HOSTS`�
 
 原生版单独使用 `native/Cargo.toml` 的版本号，旧版 Tauri 和 npm 仍为 0.5.0。原生版的[构建、测试和打包](native/README.md)在 Windows x64 上完成。将 `release/native/` 中匹配版本的安装包、免安装 ZIP、SHA-256 清单及 `verify-native-windows.ps1` 作为 GitHub 预发布附件。免安装包内的两个 EXE 必须放在一起。
 
-从已验证的提交创建 `v1.0.0-rc.1` 这类标签，创建预发布草稿并核对上传后的大小和 SHA-256。发布时保留 `prerelease` 标识并关闭 `latest`。网站工作流跳过预发布，正式下载入口继续使用最新稳定版。禁止用候选包覆盖已经发布的稳定版文件。
+从已验证的提交创建 `v1.0.0-rc.1` 这类标签，创建预发布草稿并核对上传后的大小和 SHA-256。发布时保留 `prerelease` 标识并关闭 `latest`。发布预览版本身不会触发站点切换。选择下一候选版时，需要同时更新工作流的 `NATIVE_TAG`、原生版校验清单和展示截图，验证后推送到 `main`。不要覆盖已经发布的稳定版文件。
 
 ## 旧版 Tauri 正式发行
 
@@ -35,13 +35,21 @@ GitHub `production` 环境需要：Secrets `DEPLOY_KEY`、`DEPLOY_KNOWN_HOSTS`�
 ## 本地检查网站
 
 ```powershell
-gh release view --repo machaoxin0407/inkdown --json tagName,publishedAt,isDraft,isPrerelease | Set-Content -Encoding utf8 artifacts/release.json
-gh release download v0.1.1 --repo machaoxin0407/inkdown --dir artifacts/release-assets
-node scripts/build-website.mjs artifacts/release-assets artifacts/release.json artifacts/site-preview
-node scripts/check-website.mjs artifacts/site-preview
+$repo = 'machaoxin0407/inkdown'
+$native = 'v1.0.0-rc.1'
+$root = Join-Path 'artifacts' ('site-' + [Guid]::NewGuid().ToString('N'))
+New-Item -ItemType Directory -Path "$root/native","$root/stable" | Out-Null
+gh release view $native --repo $repo --json tagName,publishedAt,isDraft,isPrerelease | Set-Content -Encoding utf8 "$root/native.json"
+gh release view --repo $repo --json tagName,publishedAt,isDraft,isPrerelease | Set-Content -Encoding utf8 "$root/stable.json"
+$stable = (Get-Content "$root/stable.json" -Raw | ConvertFrom-Json).tagName
+gh release download $native --repo $repo --dir "$root/native"
+gh release download $stable --repo $repo --dir "$root/stable"
+node --test tests/test-website-build.mjs
+node scripts/build-website.mjs "$root/native" "$root/native.json" "$root/stable" "$root/stable.json" "$root/site"
+node scripts/check-website.mjs "$root/site"
 ```
 
-生成目录必须不存在；重复测试时使用新的输出目录。`check-website.mjs` 使用本机 Chrome，启动临时 HTTP 服务并检查页面，不需要改变服务器。
+生成目录必须不存在；重复测试时使用新的输出目录。`check-website.mjs` 使用本机 Chrome，启动临时 HTTP 服务并检查页面，不需要改变服务器。上线后用 `node scripts/check-website.mjs http://150.158.39.166/inkdown/` 复核公开页面、两套下载及其校验值。
 
 部署脚本的原子链接切换测试在 Linux 上运行：`python3 -m unittest discover -s tests -p test_website_deploy.py`。普通 Windows 账号可能没有创建符号链接的权限，不能直接完成这项服务器专用测试。
 

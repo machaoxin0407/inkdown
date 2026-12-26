@@ -2,7 +2,7 @@
 
 **Windows x64 原生候选版 1.0.0-rc.1 已提供。** 使用 Rust 和 GPUI 原生渲染，阅读、编辑、公式、Mermaid 和 PDF 均不需要 WebView2。笔记正文保留为独立 Markdown，SQLite 管理目录、标签、历史和全文索引。
 
-[下载免安装版](https://github.com/machaoxin0407/inkdown/releases/download/v1.0.0-rc.1/Inkdown-Native-1.0.0-rc.1-x64-portable.zip) · [下载安装包](https://github.com/machaoxin0407/inkdown/releases/download/v1.0.0-rc.1/Inkdown-Native-1.0.0-rc.1-x64-setup.exe) · [预发布说明和校验值](https://github.com/machaoxin0407/inkdown/releases/tag/v1.0.0-rc.1) · [稳定版 0.5.0](https://github.com/machaoxin0407/inkdown/releases/tag/v0.5.0)
+[官网与原生版下载](http://150.158.39.166/inkdown/) · [下载免安装版](https://github.com/machaoxin0407/inkdown/releases/download/v1.0.0-rc.1/Inkdown-Native-1.0.0-rc.1-x64-portable.zip) · [下载安装包](https://github.com/machaoxin0407/inkdown/releases/download/v1.0.0-rc.1/Inkdown-Native-1.0.0-rc.1-x64-setup.exe) · [预发布说明和校验值](https://github.com/machaoxin0407/inkdown/releases/tag/v1.0.0-rc.1) · [稳定版 0.5.0](https://github.com/machaoxin0407/inkdown/releases/tag/v0.5.0)
 
 [运行与构建](native/README.md) · [迁移与回退](native/STORAGE.md) · [验收清单](native/verification/RESULTS.md) · [性能实测](native/verification/PERFORMANCE.md)
 
@@ -17,7 +17,7 @@
 
 面向 Windows 10/11 x64 的轻量、离线 Markdown 阅读与编辑器。Tauri 2 + Svelte 5 + TypeScript，复用系统 WebView2，不打包 Chromium。
 
-[产品网站与下载](http://150.158.39.166/inkdown/) · [GitHub Releases（HTTPS 备用下载）](https://github.com/machaoxin0407/inkdown/releases/latest) · [反馈问题](https://github.com/machaoxin0407/inkdown/issues)
+[稳定版下载](http://150.158.39.166/inkdown/#stable) · [GitHub Releases（HTTPS 备用下载）](https://github.com/machaoxin0407/inkdown/releases/latest) · [反馈问题](https://github.com/machaoxin0407/inkdown/issues)
 
 ![墨页阅读界面](website/assets/reading.png)
 

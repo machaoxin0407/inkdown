@@ -7,6 +7,7 @@ on:
         'website/**',
         'scripts/build-website.mjs',
         'scripts/activate-website.py',
+        'tests/test-website-build.mjs',
         '.github/workflows/deploy-website.yml',
       ]
   release:
@@ -32,17 +33,21 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: '24'
-      - name: Download and verify latest stable release
+      - name: Verify the featured candidate and the latest stable release
         env:
+          NATIVE_TAG: v1.0.0-rc.1
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           python3 -m unittest discover -s tests -p test_website_deploy.py
-          mkdir -p artifacts/release-assets
-          gh release view --repo "$GITHUB_REPOSITORY" --json tagName,publishedAt,isDraft,isPrerelease > artifacts/release.json
-          tag=$(node -p 'JSON.parse(require("fs").readFileSync("artifacts/release.json")).tagName')
-          gh release download "$tag" --repo "$GITHUB_REPOSITORY" --dir artifacts/release-assets
-          node scripts/build-website.mjs artifacts/release-assets artifacts/release.json artifacts/site
+          mkdir -p artifacts/{native,stable}-assets
+          gh release view "$NATIVE_TAG" --repo "$GITHUB_REPOSITORY" --json tagName,publishedAt,isDraft,isPrerelease > artifacts/native.json
+          gh release download "$NATIVE_TAG" --repo "$GITHUB_REPOSITORY" --dir artifacts/native-assets
+          gh release view --repo "$GITHUB_REPOSITORY" --json tagName,publishedAt,isDraft,isPrerelease > artifacts/stable.json
+          stable=$(node -p 'require("./artifacts/stable.json").tagName')
+          gh release download "$stable" --repo "$GITHUB_REPOSITORY" --dir artifacts/stable-assets
+          node scripts/build-website.mjs artifacts/native-assets artifacts/native.json artifacts/stable-assets artifacts/stable.json artifacts/site
+          node --test tests/test-website-build.mjs
       - name: Upload and activate
         env:
           DEPLOY_KEY: ${{ secrets.DEPLOY_KEY }}
@@ -58,10 +63,13 @@ jobs:
           trap 'rm -f ~/.ssh/id_ed25519' EXIT
           deployment="gh-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
           remote="${DEPLOY_USER}@${DEPLOY_HOST}"
-          rsync -rcz --link-dest=/srv/inkdown/current -e 'ssh -o BatchMode=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=20 -o ServerAliveInterval=30 -o ServerAliveCountMax=3' artifacts/site/ "$remote:/srv/inkdown/incoming/$deployment/"
+          rsync -rc --info=stats2,progress2 --link-dest=/srv/inkdown/current -e 'ssh -o BatchMode=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=20 -o ServerAliveInterval=30 -o ServerAliveCountMax=3' artifacts/site/ "$remote:/srv/inkdown/incoming/$deployment/"
           scp -o BatchMode=yes -o StrictHostKeyChecking=yes scripts/activate-website.py "$remote:/srv/inkdown/incoming/$deployment.py"
           ssh -o BatchMode=yes -o StrictHostKeyChecking=yes "$remote" "tar -czf /srv/inkdown/incoming/$deployment.tar.gz -C /srv/inkdown/incoming/$deployment . && python3 /srv/inkdown/incoming/$deployment.py $deployment /srv/inkdown/incoming/$deployment.tar.gz && rm /srv/inkdown/incoming/$deployment.tar.gz /srv/inkdown/incoming/$deployment.py && rm -r /srv/inkdown/incoming/$deployment"
       - name: Check public site
         run: |
-          curl --fail --retry 3 http://150.158.39.166/inkdown/release.json
-          curl --fail --retry 3 http://150.158.39.166/inkdown/ -o /dev/null
+          set -euo pipefail
+          curl -fsS --retry 3 http://150.158.39.166/inkdown/release.json -o artifacts/live-release.json
+          cmp artifacts/site/release.json artifacts/live-release.json
+          curl -fsS --retry 3 http://150.158.39.166/inkdown/ -o artifacts/live-home.html
+          cmp artifacts/site/index.html artifacts/live-home.html
