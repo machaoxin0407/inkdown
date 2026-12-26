@@ -1,7 +1,7 @@
 use base64::{engine::general_purpose::STANDARD, Engine};
 use serde::Serialize;
 use inkdown_files::{Document,canonical,display,err,fingerprint,image_path,markdown,read,save_bytes};
-use std::{collections::HashSet, fs, path::{Path, PathBuf}, sync::Mutex};
+use std::{collections::HashSet, fs, path::PathBuf, sync::Mutex};
 use tauri::{Emitter, Manager, State};
 mod pdf;
 mod local_state;
