@@ -36,7 +36,7 @@
     Table2,
     PanelLeft,
     FolderOpen,
-    Pencil, History, ArrowLeft, ChevronRight,
+    History, ArrowRight, ArrowLeft, ChevronRight,
     FileText,
     Search,
     Sun,
@@ -44,9 +44,7 @@
     Monitor,
     X,
     Plus,
-    Minus,
     Save,
-    Columns2,
     Clock3,
     List,
     Folder,
@@ -60,9 +58,12 @@
   } from 'lucide-svelte';
   import { getCurrentWindow } from '@tauri-apps/api/window';
   import { listen } from '@tauri-apps/api/event';
+  import { loadSettings, saveSettings, isDark, nextTheme, modeChange, modeOf, type Mode } from './lib/shell';
+  import ModeSwitch from './ModeSwitch.svelte';
+  import StatusBar from './StatusBar.svelte';
   import Editor from './Editor.svelte';
   import NotebookPanel from './NotebookPanel.svelte';
-  import { notebookApi, NoteAutosave, noteForPath, absolute, relativePath, normalizePath, type NotebookLibrary, type OperationOutcome, type LibraryItem } from './lib/notebook';
+  import { restoreLibrary, missingRestoredNote, notebookApi, NoteAutosave, noteForPath, absolute, relativePath, normalizePath, type NotebookLibrary, type OperationOutcome, type LibraryItem } from './lib/notebook';
   import { liveEditors, documentStates, captureInsertion } from './lib/document-state';
   import Preview from './Preview.svelte';
   import DirectoryMenu from './DirectoryMenu.svelte';
@@ -96,59 +97,17 @@
   import { api, desktop } from './lib/api';
   import { canApplyDocumentRead } from './lib/types';
   import { flushDocuments, changeDocument, documentHistory } from './lib/document-state';
-  import { normalizeZoom, MIN_ZOOM, MAX_ZOOM } from './lib/zoom';
+  import { normalizeZoom } from './lib/zoom';
   import type { Tab, Heading, Entry, DocumentData } from './lib/types';
   import { basename, pathKey, localReference, isMarkdown, sourceVersion, dirty } from './lib/types';
   import welcomeSource from '../examples/欢迎使用.md?raw';
   const welcome = welcomeSource
     .replace('![本地示例](./assets/landscape.svg)', '')
     .replace('继续阅读 [功能验证示例](./功能验证.md)。', '');
-  type Settings = {
-    theme: 'system' | 'light' | 'dark';
-    sidebar: boolean;
-    ratio: number;
-    zoom: number;
-    recent: string[];
-    workspace: string;
-    paths: string[];
-    activePath: string;
-    editorOnlyPaths: string[];
-  };
-  const defaults: Settings = {
-    theme: 'system',
-    sidebar: true,
-    ratio: 48,
-    zoom: 100,
-    recent: [],
-    workspace: '',
-    paths: [],
-    activePath: '',
-    editorOnlyPaths: [],
-  };
-  function settings(): Settings {
-    try {
-      const value = JSON.parse(localStorage.getItem('inkdown.settings') || '{}');
-      return {
-        ...defaults,
-        ...value,
-        theme: ['system', 'light', 'dark'].includes(value.theme) ? value.theme : 'system',
-        ratio: Math.max(28, Math.min(72, Number(value.ratio) || 48)),
-        zoom: normalizeZoom(value.zoom),
-        recent: Array.isArray(value.recent)
-          ? value.recent.filter((p: unknown) => typeof p === 'string').slice(0, 12)
-          : [],
-        editorOnlyPaths: Array.isArray(value.editorOnlyPaths) ? value.editorOnlyPaths.filter((p:unknown)=>typeof p==='string') : [],
-        paths: Array.isArray(value.paths)
-          ? value.paths.filter((p: unknown) => typeof p === 'string')
-          : [],
-      };
-    } catch {
-      return defaults;
-    }
-  }
-  const initial = settings();
+  const initial = loadSettings(localStorage);
   let notebookMode = localStorage.getItem('inkdown.mode') === 'notebooks';
   let library: NotebookLibrary | null = null;
+  let unavailableLibrary = '';
   let notebookPanel: NotebookPanel;
   let notebookPreviewVersion = 0;
   let savingNotes: Record<string, string> = {};
@@ -526,13 +485,10 @@
       });
     }
   }
-  function chooseMode(mode: 'read' | 'edit' | 'split') {
+  function chooseMode(mode: Mode) {
     if (!active) return;
     flushDocuments();
-    patch(active.id, {
-      edit: mode !== 'read',
-      editorOnly: mode === 'read' ? active.editorOnly : mode === 'edit',
-    });
+    patch(active.id, modeChange(active, mode));
     const tab = tabs.find((t) => t.id === activeId);
     if (tab) rememberPosition(tab);
     if (mode !== 'read') void tick().then(() => liveEditors.get(activeId)?.focus());
@@ -811,46 +767,17 @@
   }
 
   $: active = tabs.find((t) => t.id === activeId);
-  $: dark = theme === 'dark' || (theme === 'system' && systemDark);
+  $: dark = isDark(theme, systemDark);
   $: if (typeof document !== 'undefined')
     document.documentElement.dataset.theme = dark ? 'dark' : 'light';
   $: if (ready)
-    persist(
-      theme,
-      sidebar,
-      ratio,
-      recent,
-      workspace,
-      tabs.map((t) => t.path).filter(Boolean),
-      active?.path || '',
-      zoom,
-    );
+    saveSettings(localStorage, { theme, sidebar, ratio, recent, workspace, activePath: active?.path || '', zoom }, tabs);
   $: if (desktop && ready)
     getCurrentWindow()
       .setTitle(
         `${active ? `${active.content !== active.saved ? '● ' : ''}${active.name} — ` : ''}墨页 · Inkdown`,
       )
       .catch(() => {});
-  function persist(
-    theme: Settings['theme'],
-    sidebar: boolean,
-    ratio: number,
-    recent: string[],
-    workspace: string,
-    paths: string[],
-    activePath: string,
-    zoom: number,
-  ) {
-    try {
-      localStorage.setItem(
-        'inkdown.settings',
-        JSON.stringify({ theme, sidebar, ratio, zoom, recent, workspace, paths, activePath,
-          editorOnlyPaths:tabs.filter(t=>t.path&&t.editorOnly).map(t=>pathKey(t.path)) }),
-      );
-    } catch {
-      /* Storage can be disabled by the host. */
-    }
-  }
   function notify(text: string) {
     toast = text;
     clearTimeout(toastTimer);
@@ -1352,7 +1279,7 @@
     else preview?.find();
   }
   function cycleTheme() {
-    theme = theme === 'system' ? 'light' : theme === 'light' ? 'dark' : 'system';
+    theme = nextTheme(theme);
   }
   function shortcuts(event: KeyboardEvent) {
     if (notebookInterfaceBusy || notebookMutation) return;
@@ -1549,16 +1476,7 @@
             if (busy || dialog || recoveryOpen || notebookInterfaceBusy || notebookMutation) return;
             await run(async () => {
               for (const tab of tabs) if (!(await confirmTab(tab))) return;
-              persist(
-                theme,
-                sidebar,
-                ratio,
-                recent,
-                workspace,
-                tabs.map((t) => t.path).filter(Boolean),
-                active?.path || '',
-                zoom,
-              );
+              saveSettings(localStorage, { theme, sidebar, ratio, recent, workspace, activePath: active?.path || '', zoom }, tabs);
               for (const tab of tabs) {
                 rememberPosition(tab);
                 await backups.clear(tab.id);
@@ -1575,8 +1493,14 @@
           fail('读取位置记录失败：' + String(e));
         }
         const incoming = await api.pending();
-        const savedLibrary = localStorage.getItem('inkdown.notebooks.root');
-        if (savedLibrary) try { library = await notebookApi.open(savedLibrary); autosave.paused = !!library.pending.length; } catch (e) { fail('笔记库打开失败：'+String(e)); }
+        try {
+          const restored = await restoreLibrary(localStorage);
+          library = restored.library;
+          unavailableLibrary = restored.unavailable;
+          autosave.paused = !!library?.pending.length;
+        } catch (e) {
+          fail('笔记库打开失败：' + String(e));
+        }
         if (initial.workspace)
           try {
             workspace = await api.workspace(initial.workspace);
@@ -1588,7 +1512,7 @@
           try {
             await openPath(path);
           } catch (e) {
-            fail(e);
+            if (incoming.length || !missingRestoredNote(unavailableLibrary, path, e)) fail(e);
           }
         }
         if (!incoming.length) {
@@ -1716,6 +1640,7 @@
       <NotebookPanel
         bind:this={notebookPanel}
         bind:library
+        bind:unavailableLibrary
         bind:working={notebookInterfaceBusy}
         {tabs}
         {ready}
@@ -1912,14 +1837,14 @@
           aria-label="后退"
           title="后退 Alt+←"
           disabled={!navState.back || busy}
-          on:click={() => run(() => navigate(-1))}>←</button
+          on:click={() => run(() => navigate(-1))}><ArrowLeft size={16} /></button
         >
         <button
           class="icon-button history-key"
           aria-label="前进"
           title="前进 Alt+→"
           disabled={!navState.forward || busy}
-          on:click={() => run(() => navigate(1))}>→</button
+          on:click={() => run(() => navigate(1))}><ArrowRight size={16} /></button
         >
         <nav class="breadcrumb" aria-label="当前位置" title={currentPath}>
           {#if activeNote}
@@ -1944,14 +1869,11 @@
           {#if active && dirty(active)}<span class="dirty-dot" aria-label="未保存"></span>{/if}
         </nav>
       </div>
+      <button class="quick-access" title="快速打开 Ctrl+P" aria-label="快速打开"
+        disabled={busy} on:click={showQuick}>
+        <Search size={15} />快速打开<kbd>Ctrl P</kbd>
+      </button>
       <div class="toolbar-right">
-        <button
-          class="icon-button"
-          title="快速打开 Ctrl+P"
-          aria-label="快速打开"
-          disabled={busy}
-          on:click={showQuick}><FolderOpen size={17} /></button
-        >
         <button
           class="icon-button"
           title="查找 Ctrl+F"
@@ -1965,26 +1887,7 @@
           disabled={!active || busy}
           on:click={() => run(() => saveTab(active!))}><Save size={17} /></button
         >
-        <div class="mode-toggle" role="group" aria-label="显示模式">
-          <button
-            class:chosen={!active?.edit}
-            aria-pressed={!active?.edit}
-            disabled={!active}
-            on:click={() => chooseMode('read')}><BookOpen size={15} />阅读</button
-          >
-          <button
-            class:chosen={active?.edit && active.editorOnly}
-            aria-pressed={!!active?.edit && !!active.editorOnly}
-            disabled={!active}
-            on:click={() => chooseMode('edit')}><Pencil size={15} />编辑</button
-          >
-          <button
-            class:chosen={active?.edit && !active.editorOnly}
-            aria-pressed={!!active?.edit && !active.editorOnly}
-            disabled={!active}
-            on:click={() => chooseMode('split')}><Columns2 size={15} />分栏</button
-          >
-        </div>
+        <ModeSwitch mode={modeOf(active)} disabled={!active} choose={chooseMode} />
         <div class="menu-host">
           <button
             class="icon-button"
@@ -2266,9 +2169,8 @@
       </div>
     {:else}<div class="empty-main">
         <div class="empty-symbol"><Feather size={42} strokeWidth={1.2} /></div>
-        <span class="eyebrow">YOUR QUIET SPACE</span>
-        <h1>下一页，新的想法。</h1>
-        <p>打开一份 Markdown 文档，<br />或从空白开始，记录此刻的灵感。</p>
+        <h1>墨页</h1>
+        <p>打开 Markdown 文档或新建一页。</p>
         <div>
           <button class="primary" disabled={busy} on:click={() => run(openFiles)}
             ><FolderOpen size={17} />打开文档</button
@@ -2278,44 +2180,7 @@
         </div>
         <span class="drop-hint">也可以将 .md 文件拖到这里</span>
       </div>{/if}
-    <footer class="statusbar">
-      <div class="zoom-controls" role="group" aria-label="文档缩放">
-        <button
-          aria-label="缩小文档"
-          title="缩小 Ctrl+-"
-          disabled={busy || zoom <= MIN_ZOOM}
-          on:click={() => (zoom = normalizeZoom(zoom - 10))}><Minus size={14} /></button
-        >
-        <button
-          class="zoom-reset"
-          aria-label={`当前缩放 ${zoom}%，点击恢复 100%`}
-          title="恢复 100% Ctrl+0"
-          disabled={busy}
-          on:click={() => (zoom = 100)}>{zoom}%</button
-        >
-        <button
-          aria-label="放大文档"
-          title="放大 Ctrl++"
-          disabled={busy || zoom >= MAX_ZOOM}
-          on:click={() => (zoom = normalizeZoom(zoom + 10))}><Plus size={14} /></button
-        >
-      </div>
-
-      <span
-        >{#if busy}<span class="status-dot pending"></span>正在处理…{:else}<Check
-            size={13}
-          />{active && dirty(active) ? '有未保存的修改' : '一切就绪'}{/if}</span
-      >
-      <div>
-        {#if active}<span
-            >{characterCount.toLocaleString()} 字符 · {Math.round(
-              (active.position?.progress || 0) * 100,
-            )}%</span
-          ><span>UTF-8{active.bom ? ' BOM' : ''}</span><span>{active.newline}</span><span
-            >Markdown</span
-          >{/if}
-      </div>
-    </footer>
+    <StatusBar {active} {characterCount} unsaved={!!active && dirty(active)} {busy} bind:zoom />
   </main>
 </div>
 {#if toast}<div class="toast" role="status"><Check size={16} />{toast}</div>{/if}

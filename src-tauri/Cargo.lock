@@ -1737,6 +1737,7 @@ name = "inkdown"
 version = "0.5.0"
 dependencies = [
  "base64 0.22.1",
+ "inkdown-files",
  "notify",
  "regex",
  "serde",
@@ -1750,6 +1751,15 @@ dependencies = [
  "tempfile",
  "webview2-com",
  "windows",
+]
+
+[[package]]
+name = "inkdown-files"
+version = "1.0.0-rc.1"
+dependencies = [
+ "serde",
+ "sha2",
+ "tempfile",
 ]
 
 [[package]]

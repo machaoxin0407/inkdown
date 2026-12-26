@@ -1,12 +1,13 @@
 @import 'highlight.js/styles/github.css';
+@import './theme.css';
 .pdf-progress {
   position: fixed;
   inset: 0;
   z-index: 10000;
   display: grid;
   place-items: center;
-  background: #fdfcf9e8;
-  color: #23372d;
+  background: var(--layer);
+  color: var(--text);
   font-size: 16px;
 }
 .pdf-export-root.prose {
@@ -105,47 +106,6 @@
     overflow: visible;
   }
 }
-:root {
-  font-family: 'Segoe UI', 'Microsoft YaHei UI', 'Microsoft YaHei', sans-serif;
-  color: var(--text);
-  background: var(--paper);
-  font-synthesis: none;
-  text-rendering: optimizeLegibility;
-  -webkit-font-smoothing: antialiased;
-  --paper: #fffefa;
-  --surface: #f4f5f0;
-  --toolbar: #faf9f6;
-  --text: #303b35;
-  --muted: #606e65;
-  --subtle: #93998f;
-  --border: #e5e6de;
-  --hover: #eceee6;
-  --accent: #37664c;
-  --accent-soft: #e7eee4;
-  --selection: #dcebdc;
-  --code: #f3f4ee;
-  --danger: #a64337;
-  --shadow: 0 14px 48px #23352816;
-  --radius: 7px;
-  color-scheme: light;
-}
-:root[data-theme='dark'] {
-  --paper: #1b211e;
-  --surface: #181d1a;
-  --toolbar: #1c231f;
-  --text: #dde3da;
-  --muted: #a1ada2;
-  --subtle: #7e8b80;
-  --border: #303a32;
-  --hover: #28342b;
-  --accent: #b1ceaa;
-  --accent-soft: #2c3c2e;
-  --selection: #435c46;
-  --code: #242d26;
-  --danger: #edaca3;
-  --shadow: 0 14px 48px #0005;
-  color-scheme: dark;
-}
 * {
   box-sizing: border-box;
 }
@@ -224,7 +184,7 @@ a {
   width: 5px;
   display: inline-block;
   border-radius: 50%;
-  background: #7c9576;
+  background: var(--accent);
   flex-shrink: 0;
 }
 .status-dot.pending {
@@ -237,7 +197,7 @@ a {
   overflow: hidden;
 }
 .toolbar {
-  height: 62px;
+  height: var(--bar-height);
   background: var(--toolbar);
   border-bottom: 1px solid var(--border);
   display: flex;
@@ -314,28 +274,6 @@ a {
 .crumb-slash {
   color: var(--subtle);
 }
-.mode-toggle {
-  display: flex;
-  background: var(--hover);
-  border: 1px solid var(--border);
-  border-radius: 7px;
-  padding: 3px;
-  gap: 3px;
-  margin-left: 8px;
-}
-.mode-toggle button {
-  font-size: 11px;
-  height: 27px;
-  padding: 0 11px;
-  border-radius: 4px;
-  color: var(--muted);
-  gap: 6px;
-}
-.mode-toggle button.chosen {
-  color: var(--accent);
-  background: var(--paper);
-  box-shadow: 0 1px 4px #00000008;
-}
 .menu-host {
   position: relative;
 }
@@ -358,8 +296,8 @@ a {
   font-size: 12px;
 }
 .tabbar {
-  height: 41px;
-  background: var(--surface);
+  height: 36px;
+  background: var(--layer);
   border-bottom: 1px solid var(--border);
   display: flex;
   align-items: stretch;
@@ -377,7 +315,7 @@ a {
   align-items: center;
   gap: 2px;
   border-right: 1px solid var(--border);
-  border-top: 2px solid transparent;
+  border-bottom: 2px solid transparent;
   min-width: 140px;
   max-width: 225px;
   padding: 0 9px 0 14px;
@@ -385,7 +323,7 @@ a {
 }
 .tab.active {
   background: var(--paper);
-  border-top-color: var(--accent);
+  border-bottom-color: var(--accent);
   color: var(--accent);
 }
 .tab-select {
@@ -479,7 +417,7 @@ a {
   flex: 1;
   min-height: 0;
   scrollbar-width: thin;
-  scrollbar-color: var(--border) transparent;
+  scrollbar-color: var(--thumb) transparent;
   scroll-behavior: auto;
 }
 .prose {
@@ -542,7 +480,7 @@ a {
 .prose blockquote {
   margin: 26px 0;
   padding: 3px 20px;
-  border-left: 3px solid #91a58b;
+  border-left: 3px solid var(--accent);
   background: var(--code);
   border-radius: 0 5px 5px 0;
   font-size: 14px;
@@ -761,7 +699,7 @@ a {
   color: var(--accent);
   display: grid;
   place-items: center;
-  margin-bottom: 24px;
+  margin-bottom: 0;
 }
 .eyebrow {
   font:
@@ -795,7 +733,7 @@ a {
 }
 .primary {
   background: var(--accent);
-  color: var(--paper);
+  color: var(--on-accent);
   border-color: var(--accent);
 }
 .primary:hover {
@@ -858,7 +796,7 @@ a {
 .modal-backdrop {
   position: fixed;
   inset: 0;
-  background: #14211b66;
+  background: var(--scrim);
   backdrop-filter: blur(3px);
   display: grid;
   place-items: center;
@@ -926,7 +864,7 @@ a {
   display: flex;
   align-items: center;
   gap: 6px;
-  background: var(--surface);
+  background: var(--layer);
   border-bottom: 1px solid var(--border);
   padding: 8px 15px;
   flex-shrink: 0;

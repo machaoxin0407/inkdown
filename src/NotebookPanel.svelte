@@ -22,6 +22,8 @@
     absolute,
     noteForPath,
     notebookApi,
+    rememberLibrary,
+    missingPath,
     prepareImport,
     structureEdits,
     type NotebookLibrary,
@@ -35,6 +37,7 @@
   import { RefreshCoordinator } from './lib/refresh';
   const refreshes = new RefreshCoordinator<NotebookLibrary>();
   export let library: NotebookLibrary | null = null;
+  export let unavailableLibrary = '';
   export let tabs: Tab[] = [];
   export let activePath = '';
   export let ready = false;
@@ -269,14 +272,16 @@
       },
     );
   }
-  async function openLibrary(create: boolean) {
+  async function openLibrary(create: boolean, retryPath?: string) {
     if (!desktop) throw new Error('笔记库需要在桌面版中使用');
-    const path = await api.chooseFolder();
+    const path = retryPath || await api.chooseFolder();
     if (typeof path !== 'string') return;
     await onbefore();
     try {
       library = await notebookApi.open(path, create);
     } catch (e) {
+      if (!create && missingPath(e))
+        throw new Error('找不到笔记库文件夹或其中的 .inkdown/library.json，请检查路径或重新选择笔记库。');
       if (!String(e).includes('元数据损坏')) throw e;
       if (
         !(await confirm(
@@ -287,7 +292,8 @@
         throw e;
       library = await notebookApi.open(path, false, true);
     }
-    localStorage.setItem('inkdown.notebooks.root', library.root);
+    rememberLibrary(localStorage, library.root);
+    unavailableLibrary = '';
     cancelLink();
     trashVisible = false;
     status = '';
@@ -596,12 +602,23 @@
 {#if !library}
   <div class="notebook-welcome">
     <BookOpen size={30} />
-    <h2>把知识收进墨页</h2>
-    <p>按科目建立笔记本，逐页整理你的理解。</p>
-    <button class="primary" disabled={working} on:click={() => run(() => openLibrary(true))}
+    {#if unavailableLibrary}
+      <h2>找不到上次的笔记库</h2>
+      <p style="overflow-wrap: anywhere">{unavailableLibrary}</p>
+      <p>请检查文件夹和其中的 .inkdown/library.json。若已移动，请打开新位置。</p>
+      <button disabled={working} on:click={() => run(() => openLibrary(false, unavailableLibrary))}>重试原路径</button>
+      <button disabled={working} title="只清除路径记录，保留磁盘文件" on:click={() => {
+        rememberLibrary(localStorage, '');
+        unavailableLibrary = '';
+      }}>忘记此路径</button>
+    {:else}
+      <h2>把知识收进墨页</h2>
+      <p>按科目建立笔记本，逐页整理你的理解。</p>
+    {/if}
+    <button class="primary" disabled={!ready || working} on:click={() => run(() => openLibrary(true))}
       >创建笔记库</button
     >
-    <button disabled={working} on:click={() => run(() => openLibrary(false))}>打开已有笔记库</button
+    <button disabled={!ready || working} on:click={() => run(() => openLibrary(false))}>打开已有笔记库</button
     >
     <small>新库请选择空文件夹。笔记和图片都保存在本地。</small>
   </div>

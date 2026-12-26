@@ -183,25 +183,7 @@ pub async fn search_document(app: tauri::AppHandle, path: String, query: String,
 fn valid_name(name: &str) -> bool {
     !name.is_empty() && !name.ends_with(['.', ' ']) && !name.contains(['/', '\\', ':', '*', '?', '"', '<', '>', '|']) && !name.chars().any(|c| c.is_control()) && name != "." && name != ".."
 }
-pub(crate) fn rename_no_replace(source: &Path, target: &Path) -> Result<(), String> {
-    #[cfg(windows)] {
-        use std::os::windows::ffi::OsStrExt;
-        #[link(name = "kernel32")]
-        extern "system" { fn MoveFileW(source: *const u16, target: *const u16) -> i32; }
-        let source: Vec<u16> = source.as_os_str().encode_wide().chain(Some(0)).collect();
-        let target: Vec<u16> = target.as_os_str().encode_wide().chain(Some(0)).collect();
-        // Unlike std::fs::rename / MoveFileEx(REPLACE_EXISTING), this also
-        // rejects a destination created after the caller's existence check.
-        if unsafe { MoveFileW(source.as_ptr(), target.as_ptr()) } == 0 {
-            return Err(err(std::io::Error::last_os_error()));
-        }
-        Ok(())
-    }
-    #[cfg(not(windows))] {
-        let _ = (source, target);
-        Err("重命名目前仅支持 Windows".into())
-    }
-}
+pub(crate) use inkdown_files::rename_no_replace;
 #[tauri::command]
 pub fn create_entry(app: tauri::AppHandle, parent: String, name: String, directory: bool) -> Result<String, String> {
     let parent = fs::canonicalize(parent).map_err(err)?;

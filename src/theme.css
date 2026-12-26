@@ -1,0 +1,52 @@
+:root {
+  font-family: 'Segoe UI Variable Text', 'Segoe UI', 'Microsoft YaHei UI', sans-serif;
+  font-size: 13px;
+  font-synthesis: none;
+  text-rendering: optimizeLegibility;
+  -webkit-font-smoothing: antialiased;
+  color: var(--text);
+  background: var(--paper);
+  --bar-height: 48px;
+  --radius: 5px;
+  --toolbar: var(--surface);
+  --paper: #fff;
+  --surface: #f3f3f3;
+  --layer: #f9f9f9;
+  --text: #1b1c22;
+  --muted: #5b5f6d;
+  --subtle: #717584;
+  --border: #00000015;
+  --control-border: #00000024;
+  --hover: #0000000b;
+  --accent: #0067c0;
+  --on-accent: #fff;
+  --accent-soft: #e8f2fc;
+  --selection: #dbeaf9;
+  --code: #f4f5f7;
+  --danger: #c42b1c;
+  --shadow: 0 8px 28px #0002, 0 2px 6px #0001;
+  --scrim: #00000047;
+  --thumb: #00000038;
+  color-scheme: light;
+}
+:root[data-theme='dark'] {
+  --paper: #282828;
+  --surface: #202020;
+  --layer: #242424;
+  --text: #f1f2f6;
+  --muted: #a9adbb;
+  --subtle: #969baa;
+  --border: #ffffff17;
+  --control-border: #ffffff26;
+  --hover: #ffffff10;
+  --accent: #4cc2ff;
+  --on-accent: #00213b;
+  --accent-soft: #243845;
+  --selection: #26445a;
+  --code: #323338;
+  --danger: #ff9992;
+  --shadow: 0 8px 28px #0006, 0 2px 6px #0004;
+  --scrim: #0008;
+  --thumb: #ffffff40;
+  color-scheme: dark;
+}

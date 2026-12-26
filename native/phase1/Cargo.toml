@@ -1,0 +1,10 @@
+[package]
+name = "inkdown-probes"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+gpui = { version = "=0.2.2", default-features = false, features = ["windows-manifest"] }
+mermaid-rs-renderer = { version = "=0.3.1", default-features = false }
+mitex = "=0.2.4"

@@ -1,5 +1,8 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import {
+  restoreLibrary,
+  rememberLibrary,
+  missingRestoredNote,
   markdownDestinations,
   relocateContent,
   relativePath,
@@ -25,6 +28,35 @@ describe('portable notebook links', () => {
     pending: [],
     warnings: [],
   };
+  function savedLibrary() {
+    const data = new Map<string, string>([['inkdown.notebooks.root', library.root]]);
+    return {
+      get length() { return data.size; },
+      clear: () => data.clear(),
+      key: (index: number) => [...data.keys()][index] ?? null,
+      getItem: (key: string) => data.get(key) ?? null,
+      setItem: (key: string, value: string) => { data.set(key, value); },
+      removeItem: (key: string) => { data.delete(key); },
+    } satisfies Storage;
+  }
+  it.each([2, 3])('defers missing library on Windows error %i until manual retry', async (code) => {
+    const port = savedLibrary();
+    const error = '找不到路径 (os error ' + code + ')';
+    const open = vi.fn().mockRejectedValueOnce(error).mockResolvedValue(library);
+    for (let launch = 0; launch < 2; launch++) {
+      expect(await restoreLibrary(port, open)).toEqual({ library: null, unavailable: library.root });
+    }
+    expect(open).toHaveBeenCalledTimes(1);
+    expect(missingRestoredNote(library.root, 'c:/库/a.md', error)).toBe(true);
+    expect(missingRestoredNote(library.root, 'c:/库2/a.md', error)).toBe(false);
+    rememberLibrary(port, library.root);
+    expect((await restoreLibrary(port, open)).library).toBe(library);
+    expect(port.length).toBe(1);
+  });
+  it.each(['权限不足 (os error 5)', '笔记库元数据损坏'])('preserves restore errors: %s', async (error) => {
+    const port = savedLibrary();
+    await expect(restoreLibrary(port, vi.fn().mockRejectedValue(error))).rejects.toBe(error);
+  });
   const document = (path: string, content: string) => ({
     path,
     content,

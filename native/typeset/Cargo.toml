@@ -1,0 +1,26 @@
+[package]
+name = "inkdown-typeset"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+inkdown-markdown.workspace=true
+anyhow.workspace=true
+serde.workspace=true
+serde_json.workspace=true
+regex.workspace=true
+typst-layout="0.15"
+typst-utils="0.15"
+typst-syntax="0.15"
+typst-pdf="0.15"
+typst-render="0.15"
+typst-as-lib={ version="0.18.1", features=["typst-kit-embed-fonts","typst-kit-fonts"] }
+mitex="=0.2.4"
+mermaid-rs-renderer={version="=0.3.1",default-features=false}
+resvg="0.45"
+roxmltree="0.20"
+image.workspace=true
+
+unicode-width="0.2"

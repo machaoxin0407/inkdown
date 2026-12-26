@@ -68,6 +68,39 @@ export interface ImportPlan {
   files: { source: string; destination: string; id: string; document: DocumentData }[];
   warnings: string[];
 }
+const currentRoot = 'inkdown.notebooks.root';
+const unavailableRoot = 'inkdown.notebooks.unavailable';
+
+// Tauri returns Rust I/O errors as localized strings with a stable OS code.
+export function missingPath(error: unknown) {
+  return /\(os error (?:2|3)\)$/.test(String(error).trim());
+}
+
+export async function restoreLibrary(storage: Storage, open = notebookApi.open) {
+  const root = storage.getItem(currentRoot);
+  if (!root) return { library: null, unavailable: storage.getItem(unavailableRoot) || '' };
+  try {
+    const library = await open(root);
+    return { library, unavailable: '' };
+  } catch (error) {
+    if (!missingPath(error)) throw error;
+    // Keep the location for manual retry, without reopening it on every launch.
+    storage.setItem(unavailableRoot, root);
+    storage.removeItem(currentRoot);
+    return { library: null, unavailable: root };
+  }
+}
+
+export function rememberLibrary(storage: Storage, root: string) {
+  if (root) storage.setItem(currentRoot, root);
+  storage.removeItem(unavailableRoot);
+}
+
+export function missingRestoredNote(root: string, path: string, error: unknown) {
+  return !!root && missingPath(error) &&
+    pathKey(normalizePath(path)).startsWith(pathKey(root).replace(/\/+$/, '') + '/');
+}
+
 export const notebookApi = {
   open: (path: string, create = false, rebuild = false) =>
     invoke<NotebookLibrary>('notebook_open', { path, create, rebuild }),
